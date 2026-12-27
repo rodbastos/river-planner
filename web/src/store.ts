@@ -4,11 +4,35 @@ import { lineString } from '@turf/helpers';
 import { hydro, type Choice, type Candidate } from './lib/hydro';
 import type { Feature, LineString } from 'geojson';
 import { fns } from './lib/firebase';
+import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { lengthKm, resample, processElevations, type SlopeScale } from './lib/geo';
 import type { ElevationProfile, LonLat, RouteData, TrackImport } from './types';
 
-interface AppState {
+const LAYER_KEY = 'river-planner:layers:v1';
+export const SLOPE_WINDOWS = [0.5, 1, 2, 5, 10, 20];
+
+function loadLayers() {
+  const defaults = {
+    providerId: getProvider().id, rivers: false, showLabels: false,
+    slopeLayer: false, slopeScale: 'absolute' as SlopeScale, slopeWindowKm: 5,
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYER_KEY) ?? '{}');
+    return {
+      providerId: listProviders().find(p => p.id === saved.providerId)?.id ?? defaults.providerId,
+      rivers: saved.rivers === true,
+      showLabels: saved.showLabels === true,
+      slopeLayer: saved.slopeLayer === true,
+      slopeScale: saved.slopeScale === 'relative' ? 'relative' as const : defaults.slopeScale,
+      slopeWindowKm: SLOPE_WINDOWS.find(w => w === saved.slopeWindowKm) ?? defaults.slopeWindowKm,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+interface AppState extends ReturnType<typeof loadLayers> {
   route: RouteData | null;
   otherLines: Feature<LineString>[];
   putIn: LonLat | null;
@@ -18,10 +42,6 @@ interface AppState {
   profileError: string | null;
   hoverKm: number | null;
   selection: [number, number] | null;
-  slopeWindowKm: number;
-  slopeLayer: boolean;
-  slopeScale: SlopeScale;
-  showLabels: boolean;
   chartMode: 'elevation' | 'slope';
   chartOpen: boolean;
   sidebarOpen: boolean;
@@ -70,10 +90,7 @@ export const useStore = create<AppState>((set, get) => ({
   profileError: null,
   hoverKm: null,
   selection: null,
-  slopeWindowKm: 5,
-  slopeLayer: false,
-  slopeScale: 'absolute',
-  showLabels: false,
+  ...loadLayers(),
   chartMode: 'elevation',
   chartOpen: true,
   sidebarOpen: true,
@@ -204,3 +221,16 @@ export const useStore = create<AppState>((set, get) => ({
     });
   },
 }));
+
+useStore.subscribe((state, prev) => {
+  const { providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm } = state;
+  if (providerId === prev.providerId && rivers === prev.rivers && showLabels === prev.showLabels &&
+      slopeLayer === prev.slopeLayer && slopeScale === prev.slopeScale && slopeWindowKm === prev.slopeWindowKm) return;
+  try {
+    localStorage.setItem(LAYER_KEY, JSON.stringify({
+      providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm,
+    }));
+  } catch {
+    // Keep the controls usable when browser storage is blocked or full.
+  }
+});

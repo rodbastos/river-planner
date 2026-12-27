@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as echarts from 'echarts';
 import { ChevronDown, X } from 'lucide-react';
-import { useStore } from '../store';
+import { SLOPE_WINDOWS, useStore } from '../store';
 import { slopeSeries } from '../lib/geo';
 
 export default function ChartPanel() {
@@ -85,7 +85,12 @@ export default function ChartPanel() {
           splitLine: { lineStyle: { color: '#243744' } },
         },
         axisPointer: { snap: true },
-        tooltip: { trigger: 'axis', confine: true, backgroundColor: '#132632', textStyle: { color: '#fff' } },
+        tooltip: { trigger: 'axis', confine: true, backgroundColor: '#132632', textStyle: { color: '#fff' },
+          valueFormatter: (v: number | number[]) => {
+            const n = Array.isArray(v) ? v[v.length - 1] : v;
+            return n.toLocaleString('pt-BR',
+              { maximumFractionDigits: chartMode === 'elevation' ? 1 : 2 });
+          } },
         legend: { top: 2, textStyle: { color: '#b4c7d0' } },
         brush: { toolbox: [], xAxisIndex: 0, brushStyle: { color: '#ffbf4733', borderColor: '#ffbf47' } },
         toolbox: { show: false },
@@ -122,7 +127,7 @@ export default function ChartPanel() {
       </button>)}
       {chartMode === 'slope' && <select aria-label="Janela da declividade" value={slopeWindowKm}
         onChange={e => st().setSlopeWindowKm(Number(e.target.value))}>
-        {[0.5, 1, 2, 5, 10, 20].map(w => <option key={w} value={w}>{w.toLocaleString('pt-BR')} km</option>)}
+        {SLOPE_WINDOWS.map(w => <option key={w} value={w}>{w.toLocaleString('pt-BR')} km</option>)}
       </select>}
       {selection ? <button className="icon" title="Limpar seleção" onClick={() => setSelection(null)}><X /></button>
         : <span>Arraste no gráfico para analisar um trecho</span>}

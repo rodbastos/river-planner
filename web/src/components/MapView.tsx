@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crosshair, Layers, LocateFixed, X, ChevronDown } from 'lucide-react';
+import { Crosshair, Layers, LocateFixed, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
 import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
-import { useStore } from '../store';
+import { SLOPE_WINDOWS, useStore } from '../store';
 import { getProvider, listProviders } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
@@ -90,23 +90,20 @@ function addAnalysisLayers(map: maplibregl.Map) {
       'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
 }
 
-export default function MapView() {
+export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<maplibregl.Map | null> }) {
   const ref = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<maplibregl.Map | null>(null);
   const route = useStore((s) => s.route);
   const showLabels = useStore((s) => s.showLabels);
   const profile = useStore((s) => s.profile);
   const slopeLayer = useStore((s) => s.slopeLayer);
-  const slopeScale = useStore((s) => s.slopeScale);
-  const slopeWindowKm = useStore((s) => s.slopeWindowKm);
   const picking = useStore(s => s.picking);
   const notice = useStore(s => !s.sidebarOpen && (s.profileLoading ? 'Extraindo perfil…' : s.profileError));
-  const [providerId, setProviderId] = useState(() => getProvider().id);
+  const providerId = useStore(s => s.providerId);
   const provider = getProvider(providerId);
   const basemaps = listProviders();
   const styleKey = useRef(`${provider.id}:${Boolean(provider.hasLabels && showLabels)}`);
   const [layers, setLayers] = useState(false);
-  const [rivers, setRivers] = useState(false);
+  const rivers = useStore(s => s.rivers);
   const [layerStatus, setLayerStatus] = useState('');
   const coords = useRef<HTMLSpanElement>(null);
 
@@ -115,7 +112,7 @@ export default function MapView() {
     if (!ref.current || mapRef.current) return;
     const map = new maplibregl.Map({
       container: ref.current,
-      style: getProvider().style({ labels: useStore.getState().showLabels }),
+      style: provider.style({ labels: showLabels }),
       center: home,
       zoom,
       locale: { 'NavigationControl.ZoomIn': 'Aproximar', 'NavigationControl.ZoomOut': 'Afastar', 'NavigationControl.ResetBearing': 'Orientar para o norte' },
@@ -256,13 +253,15 @@ export default function MapView() {
     };
     map.on('moveend', refresh);
     map.on('style.load', refresh);
-    void refresh();
+    if (source()) void refresh();
     return () => { serial++; map.off('moveend', refresh); map.off('style.load', refresh); };
   }, [rivers]);
 
   useEffect(() => {
     const cancel = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setLayers(false); useStore.setState({ picking: null }); }
+      if (e.key !== 'Escape') return;
+      setLayers(false);
+      useStore.setState({ picking: null });
     };
     window.addEventListener('keydown', cancel);
     return () => window.removeEventListener('keydown', cancel);
@@ -281,21 +280,30 @@ export default function MapView() {
 
   return <div className="map" data-picking={!!picking}>
     <div ref={ref} className="h-full w-full" />
-    <div className="layers">
-      <button className="floating" onClick={() => setLayers(!layers)} aria-expanded={layers}><Layers />Camadas<ChevronDown /></button>
-      {layers && <label className="floating layers-base"><span>Mapa base</span>
-        <select value={providerId} onChange={e => setProviderId(e.target.value)} aria-label="Mapa base">
-          {basemaps.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-        </select>
-      </label>}
-      {layers && provider.hasLabels && <label className="floating"><input type="checkbox" checked={showLabels}
-        onChange={e => useStore.getState().setShowLabels(e.target.checked)} />Rótulos do mapa</label>}
-      {layers && <label className="floating"><input type="checkbox" checked={rivers}
-        onChange={e => setRivers(e.target.checked)} />Rios · BHO6</label>}
-      {layers && <label className="floating"><input type="checkbox" checked={slopeLayer} disabled={!route}
-        onChange={e => useStore.getState().setSlopeLayer(e.target.checked)} />Rio por declividade</label>}
-      {layers && slopeLayer && <SlopeLegend />}
-      {layerStatus && <p className="floating" role="status">{layerStatus}</p>}
+    <div className="layers floating" data-open={layers}>
+      <button onClick={() => setLayers(!layers)} aria-expanded={layers}><Layers />Camadas<ChevronDown /></button>
+      {layers && <div className="layer-panel">
+        <label className="layers-base">Mapa base
+          <select value={providerId} onChange={e => useStore.setState({ providerId: e.target.value })}>
+            {basemaps.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+          </select>
+        </label>
+        {provider.hasLabels && <label className="layer-row"><Type />Rótulos do mapa
+          <input type="checkbox" role="switch" checked={showLabels}
+            onChange={e => useStore.getState().setShowLabels(e.target.checked)} />
+        </label>}
+        <label className="layer-row"><Waves />Rios · BHO6
+          <input type="checkbox" role="switch" checked={rivers}
+            onChange={e => useStore.setState({ rivers: e.target.checked })} />
+        </label>
+        <label className="layer-row"><ChartNoAxesCombined />Rio por declividade
+          <input type="checkbox" role="switch" checked={slopeLayer}
+            onChange={e => useStore.getState().setSlopeLayer(e.target.checked)} />
+        </label>
+        {slopeLayer && (route && profile ? <SlopeLegend /> :
+          <p>A cor do rio será exibida quando houver um perfil de elevação.</p>)}
+      </div>}
+      {layerStatus && <p role="status">{layerStatus}</p>}
     </div>
     <button className="floating locate" title={route ? 'Enquadrar rota' : 'Centralizar mapa'}
       onClick={() => mapRef.current && frame(mapRef.current)}><LocateFixed /></button>
@@ -318,7 +326,7 @@ function SlopeLegend() {
   const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
   const labels = breaks.map((b, i) =>
     i === 0 ? `≤ ${fmt(b)}` : `${fmt(breaks[i - 1])}–${fmt(b)}`).concat(`> ${fmt(breaks[3])}`);
-  return <div className="floating slope-legend">
+  return <div className="slope-legend">
     <div>
       <select aria-label="Escala de cores" value={slopeScale}
         onChange={e => st().setSlopeScale(e.target.value as 'absolute' | 'relative')}>
@@ -327,7 +335,7 @@ function SlopeLegend() {
       </select>
       <select aria-label="Janela da declividade" value={slopeWindowKm}
         onChange={e => st().setSlopeWindowKm(Number(e.target.value))}>
-        {[0.5, 1, 2, 5, 10, 20].map(w => <option key={w} value={w}>{w.toLocaleString('pt-BR')} km</option>)}
+        {SLOPE_WINDOWS.map(w => <option key={w} value={w}>{w.toLocaleString('pt-BR')} km</option>)}
       </select>
     </div>
     <div className="bands">{labels.map((l, i) =>
