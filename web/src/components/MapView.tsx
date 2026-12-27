@@ -41,6 +41,7 @@ function addAnalysisLayers(map: maplibregl.Map) {
   map.addSource('candidate', { type: 'geojson', data: EMPTY });
   map.addSource('snap', { type: 'geojson', data: EMPTY });
   map.addSource('route', { type: 'geojson', data: EMPTY });
+  map.addSource('upstream', { type: 'geojson', data: EMPTY });
   map.addSource('slope', { type: 'geojson', data: EMPTY });
   map.addSource('others', { type: 'geojson', data: EMPTY });
   map.addSource('selection', { type: 'geojson', data: EMPTY });
@@ -56,6 +57,8 @@ function addAnalysisLayers(map: maplibregl.Map) {
     paint: { 'line-width': 5.5, 'line-color': ['match', ['get', 'band'],
       0, SLOPE_COLORS[0], 1, SLOPE_COLORS[1], 2, SLOPE_COLORS[2], 3, SLOPE_COLORS[3],
       SLOPE_COLORS[4]] as maplibregl.ExpressionSpecification } });
+  map.addLayer({ id: 'upstream', type: 'line', source: 'upstream',
+    paint: { 'line-color': '#ff9b32', 'line-width': 5, 'line-dasharray': [2, 2] } });
   map.addLayer({ id: 'selection', type: 'line', source: 'selection',
     paint: { 'line-color': '#facc15', 'line-width': 7, 'line-opacity': 0.7 } });
   map.addLayer({ id: 'candidate', type: 'line', source: 'candidate',
@@ -132,6 +135,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       const st = useStore.getState();
       const src = (id: string) => map.getSource(id) as maplibregl.GeoJSONSource | undefined;
       src('route')?.setData(st.route ? st.route.line : EMPTY);
+      const turn = st.route?.line.properties?.bho6?.upstreamFromKm;
+      src('upstream')?.setData(st.route && turn != null ? sliceKm(st.route.line, turn, st.route.lengthKm) : EMPTY);
       src('others')?.setData(featureCollection(st.otherLines));
       const choice = st.choice ?? [];
       src('candidate')?.setData(featureCollection(choice.map((c, i) =>

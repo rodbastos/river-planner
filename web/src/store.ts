@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { httpsCallable } from 'firebase/functions';
 import { lineString } from '@turf/helpers';
-import { hydro, type Choice, type Candidate } from './lib/hydro';
+import { hydro, type Choice, type Candidate, type Queries } from './lib/hydro';
 import type { Feature, LineString } from 'geojson';
 import { fns } from './lib/firebase';
 import { getProvider, listProviders } from './lib/basemaps';
@@ -51,10 +51,11 @@ interface AppState extends ReturnType<typeof loadLayers> {
   focusPoint: 0 | 1;
   routing: string | null;
   routingError: string | null;
+  pendingRoute: Queries['trace']['output'] | null;
   comparison: RouteData | null;
   setPoints: (a: LonLat | null, b: LonLat | null) => void;
   findRivers: () => Promise<void>;
-  calculateRoute: () => Promise<void>;
+  calculateRoute: (allowUpstream?: boolean) => Promise<void>;
 
   setHoverKm: (v: number | null) => void;
   setSelection: (v: [number, number] | null) => void;
@@ -75,7 +76,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   clearAll: () => void;
 }
 
-const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: null, routingError: null };
+const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: null, routingError: null, pendingRoute: null };
 let request = 0;
 
 export const useStore = create<AppState>((set, get) => ({
@@ -126,14 +127,19 @@ export const useStore = create<AppState>((set, get) => ({
       if (id === request) set({ routing: null, routingError: (e as Error).message });
     }
   },
-  calculateRoute: async () => {
-    const { choice, route, comparison } = get();
+  calculateRoute: async (allowUpstream = false) => {
+    const { choice, route, comparison, pendingRoute } = get();
     if (!choice) return;
     const id = ++request;
     set({ routing: 'Seguindo o rio…', routingError: null });
     try {
-      const { coords, info } = await hydro('trace', choice);
+      const result = pendingRoute ?? await hydro('trace', choice);
       if (id !== request) return;
+      const { coords, info } = result;
+      if (info.upstreamFromKm != null && !(pendingRoute && allowUpstream)) {
+        set({ pendingRoute: result, routing: null });
+        return;
+      }
       const line = lineString(coords, { bho6: info });
       const original = route?.source === 'imported' ? route : comparison;
       const name = [...new Set([choice[0].name, choice[1].name])].join(' → ');
@@ -190,7 +196,7 @@ export const useStore = create<AppState>((set, get) => ({
         distKm,
         coords,
         raw,
-        smooth: processElevations(raw),
+        smooth: processElevations(raw, distKm.indexOf(route.line.properties?.bho6?.upstreamFromKm)),
       };
       set({ profile, profileLoading: false });
     } catch (e) {

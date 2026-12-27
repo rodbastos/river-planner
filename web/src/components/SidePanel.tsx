@@ -1,24 +1,22 @@
 import { useStore } from '../store';
 import { parseCoordinates } from '../lib/geoparse';
 import { ArrowUpDown, ChartNoAxesCombined, Check, Crosshair, MapPin, Waves, X } from 'lucide-react';
-import { metricsFor } from '../lib/geo';
+import { elevAtKm, metricsFor } from '../lib/geo';
 import RouteManager from './RouteManager';
-import type { ElevationProfile } from '../types';
 import type { Choice, HydroInfo } from '../lib/hydro';
-
-function elevAtKm(p: ElevationProfile, km: number): number | null {
-  const d = p.distKm;
-  if (km <= d[0]) return p.smooth[0];
-  if (km >= d[d.length - 1]) return p.smooth[d.length - 1];
-  let lo = 0, hi = d.length - 1;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (d[m] <= km) lo = m; else hi = m; }
-  const t = (km - d[lo]) / (d[hi] - d[lo] || 1);
-  return p.smooth[lo] * (1 - t) + p.smooth[hi] * t;
-}
 
 function fmt(v: number | null | undefined, digits = 1, suffix = ''): string {
   if (v == null || Number.isNaN(v)) return '—';
   return v.toLocaleString('pt-BR', { maximumFractionDigits: digits }) + suffix;
+}
+
+function RiverList({ info }: { info: HydroInfo }) {
+  return <dl>
+    {info.rivers.map(({ name, km, upstream }, i) => <div key={i}>
+      <dt>{info.upstreamFromKm != null && (upstream ? 'Subida · ' : 'Descida · ')}{name}</dt>
+      <dd>{km < 0.01 ? fmt(km * 1000, 1, ' m') : fmt(km, 2, ' km')}</dd>
+    </div>)}
+  </dl>;
 }
 
 export default function SidePanel() {
@@ -34,8 +32,10 @@ export default function SidePanel() {
   const choice = useStore(s => s.choice);
   const routing = useStore(s => s.routing);
   const routingError = useStore(s => s.routingError);
+  const pending = useStore(s => s.pendingRoute);
   const comparison = useStore(s => s.comparison);
   const info = route?.line.properties?.bho6 as HydroInfo | undefined;
+  const turn = info?.upstreamFromKm;
   const st = useStore.getState;
 
   function showMap() {
@@ -45,6 +45,7 @@ export default function SidePanel() {
   const b = selection ? Math.max(...selection) : route?.lengthKm ?? 0;
   const metrics = route && metricsFor(route.line, a, b,
     profile ? elevAtKm(profile, a) : null, profile ? elevAtKm(profile, b) : null);
+  const low = profile && turn != null ? elevAtKm(profile, Math.max(a, Math.min(b, turn))) : null;
 
   return <aside>
     <div className="scroll">
@@ -57,7 +58,12 @@ export default function SidePanel() {
         <dl>
           {Object.entries({
             'Extensão': fmt(metrics.lengthKm, 2, ' km'),
-            'Desnível estimado': fmt(metrics.dropM, 1, ' m'),
+            ...(turn == null ? { 'Desnível estimado': fmt(metrics.dropM, 1, ' m') } : {
+              'A favor da correnteza': fmt(Math.max(0, Math.min(turn, b) - a), 2, ' km'),
+              'Contra a correnteza': fmt(Math.max(0, b - Math.max(turn, a)), 2, ' km'),
+              'Perda de elevação': fmt(low == null ? null : metrics.startElevM! - low, 1, ' m'),
+              'Ganho de elevação': fmt(low == null ? null : metrics.endElevM! - low, 1, ' m'),
+            }),
             'Declividade média': fmt(metrics.avgSlopeMKm, 3, ' m/km'),
             'Altitude inicial': fmt(metrics.startElevM, 1, ' m'),
             'Altitude final': fmt(metrics.endElevM, 1, ' m'),
@@ -72,9 +78,8 @@ export default function SidePanel() {
 
       {info && <section>
         <h2><Waves />BHO6 · {info.reaches} trechos</h2>
-        <dl>
-          {info.rivers.map(({ name, km }, i) => <div key={i}><dt>{name}</dt><dd>{fmt(km, 2)} km</dd></div>)}
-        </dl>
+        <RiverList info={info} />
+        {turn != null && <p>O tracejado laranja indica subida. No gráfico, a declividade negativa indica subida.</p>}
         <p>Área de drenagem · put-in → take-out</p>
         <strong>{fmt(info.areas[0], 0)} → {fmt(info.areas[1], 0)} km²</strong>
         {comparison && <p>Importado (tracejado): {fmt(comparison.lengthKm, 2)} km · diferença de {fmt(route!.lengthKm - comparison.lengthKm, 2)} km</p>}
@@ -118,13 +123,13 @@ export default function SidePanel() {
         </div>
         {!choice && <p>Cole as coordenadas ou use a mira para marcar os pontos no mapa. Buscaremos rios em até 300 m.</p>}
         {choice && candidates && <div className="candidates">
-          <p>Confira os encaixes no mapa antes de seguir a jusante.</p>
+          <p>Confira os encaixes no mapa antes de traçar a rota.</p>
           {([0, 1] as const).map(i => {
             const label = i ? 'Take-out' : 'Put-in';
             function focus(index: number) {
               const next = [...choice!] as Choice;
               next[i] = candidates![i][index];
-              useStore.setState({ choice: next, focusPoint: i, routingError: null });
+              useStore.setState({ choice: next, focusPoint: i, routingError: null, pendingRoute: null });
             }
             return <div key={label}>
               <button disabled={!!routing} onClick={() => focus(candidates[i].indexOf(choice[i]))}>
@@ -140,15 +145,20 @@ export default function SidePanel() {
           })}
         </div>}
         {routingError && <p role="alert">{routingError}</p>}
+        {pending && <div role="alert" className="mt-4 border-l-2 border-amber-400 pl-3">
+          <strong>Esta rota exige remar contra a correnteza.</strong>
+          <RiverList info={pending.info} />
+          <p>Escolha outro desembarque ou confirme a subida.</p>
+        </div>}
         <button className="primary mt-4 w-full" disabled={!putIn || !takeOut || !!routing}
           onClick={async () => {
             if (!choice) await st().findRivers();
             else {
-              await st().calculateRoute();
-              if (!st().routingError && st().route?.source === 'bho6') showMap();
+              await st().calculateRoute(!!pending);
+              if (!st().choice && st().route?.source === 'bho6') showMap();
             }
           }}>
-          <Waves />{routing || (choice ? 'Confirmar e traçar rota' : 'Buscar rios na BHO6')}
+          <Waves />{routing || (pending ? 'Permitir subida e traçar rota' : choice ? 'Confirmar e traçar rota' : 'Buscar rios na BHO6')}
         </button>
         {choice && <button className="btn mt-2 w-full" onClick={() => st().setPoints(putIn, takeOut)}>Cancelar</button>}
       </section>

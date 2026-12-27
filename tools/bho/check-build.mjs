@@ -47,8 +47,12 @@ assert.deepEqual(coords[0], start.point);
 assert.deepEqual(coords.at(-1), finish.point);
 console.log(`Alto Parnaiba: ${coords.length} vertices, ${transfer} bytes fetched`);
 const endpoint = { ...start, point: start.line.at(-1), position: start.line.length - 1 };
-assert.equal((await run('trace', [start, endpoint])).info.reaches, 1);
-await assert.rejects(run('trace', [endpoint, start]), /jusante/);
+const forward = await run('trace', [start, endpoint]);
+assert.equal(forward.info.reaches, 1);
+assert.equal(forward.info.upstreamFromKm, undefined);
+const reverse = await run('trace', [endpoint, start]);
+assert.equal(reverse.info.upstreamFromKm, 0);
+assert.deepEqual(reverse.coords, forward.coords.reverse());
 assert.deepEqual(await run('snap', [0, 0]), []);
 for (const zoom of [6, 9, 13]) {
   const groups = await run('view', { bounds: [-46.3, -9.8, -45.8, -9.1], zoom });

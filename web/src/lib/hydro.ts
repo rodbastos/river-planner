@@ -12,7 +12,8 @@ export interface Candidate {
 
 export interface HydroInfo {
   reaches: number;
-  rivers: { name: string; km: number }[];
+  rivers: { name: string; km: number; upstream?: boolean }[];
+  upstreamFromKm?: number;
   areas: [number, number];
 }
 

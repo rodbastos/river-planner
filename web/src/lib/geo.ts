@@ -49,9 +49,14 @@ export function resample(line: Feature<LineString>, stepKm = 0.25): {
   const total = lengthKm(line);
   const distKm: number[] = [];
   const coords: LonLat[] = [];
+  const turn = line.properties?.bho6?.upstreamFromKm;
   for (let d = 0; d < total; d += stepKm) {
     distKm.push(d);
     coords.push(pointAtKm(line, d));
+    if (turn > d && turn < d + stepKm && turn < total) {
+      distKm.push(turn);
+      coords.push(pointAtKm(line, turn));
+    }
   }
   // ensure exact endpoint
   const end = line.geometry.coordinates[line.geometry.coordinates.length - 1] as LonLat;
@@ -88,8 +93,15 @@ export function sliceKm(
   return lineSliceAlong(line, startKm, stopKm, { units: 'kilometers' });
 }
 
-/** Fill nulls by nearest-neighbor then enforce a non-increasing trend. */
-export function processElevations(raw: (number | null)[]): number[] {
+/** Process each leg in the direction of flow, sharing one elevation at the junction. */
+export function processElevations(raw: (number | null)[], turn = -1): number[] {
+  if (turn === 0) return processElevations([...raw].reverse()).reverse();
+  if (turn > 0) {
+    const down = processElevations(raw.slice(0, turn + 1));
+    const up = processElevations(raw.slice(turn).reverse()).reverse();
+    down[turn] = Math.min(down[turn], up[0]);
+    return down.concat(up.slice(1));
+  }
   const n = raw.length;
   const filled = raw.map((v) => (v == null ? NaN : v));
   // nearest fill
@@ -106,7 +118,7 @@ export function processElevations(raw: (number | null)[]): number[] {
     }
   }
   // isotonic (non-increasing downstream) via cumulative minimum of a smoothed series
-  const win = 7;
+  const win = Math.min(7, Math.floor((n - 1) / 2));
   const sm = filled.map((_, i) => {
     const a = Math.max(0, i - win), b = Math.min(n - 1, i + win);
     let s = 0;
@@ -139,28 +151,31 @@ export const SLOPE_BREAKS = [0.5, 1, 2, 5];
 /** Band breakpoints (m/km): fixed absolute bands, or fractions of the river's own maximum slope. */
 export function slopeBreaks(slopes: number[], scale: SlopeScale): number[] {
   if (scale === 'absolute') return SLOPE_BREAKS;
-  const max = slopes.reduce((m, s) => Math.max(m, s), 0);
+  const max = slopes.reduce((m, s) => Math.max(m, Math.abs(s)), 0);
   return [0.2, 0.4, 0.6, 0.8].map((f) => f * max);
 }
 
 export function slopeBand(slope: number, breaks: number[]): number {
   let band = 0;
-  while (band < breaks.length && slope > breaks[band]) band++;
+  while (band < breaks.length && Math.abs(slope) > breaks[band]) band++;
   return band;
+}
+
+export function elevAtKm(p: ElevationProfile, km: number): number {
+  const d = p.distKm;
+  if (km <= d[0]) return p.smooth[0];
+  if (km >= d[d.length - 1]) return p.smooth[d.length - 1];
+  let lo = 0, hi = d.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (d[m] <= km) lo = m; else hi = m; }
+  const t = (km - d[lo]) / (d[hi] - d[lo] || 1);
+  return p.smooth[lo] * (1 - t) + p.smooth[hi] * t;
 }
 
 /** Partition the route into contiguous windowKm stretches with their mean slope (m/km).
  *  A short final sliver (< half window) is merged into the last stretch. */
 export function slopeStretches(profile: ElevationProfile, windowKm: number) {
-  const { distKm, smooth } = profile;
+  const { distKm } = profile;
   const total = distKm[distKm.length - 1];
-  const step = distKm[1] - distKm[0];
-  const elevAt = (d: number) => {
-    const x = d / step;
-    const i = Math.max(0, Math.min(smooth.length - 2, Math.floor(x)));
-    const t = Math.min(1, Math.max(0, x - i));
-    return smooth[i] + t * (smooth[i + 1] - smooth[i]);
-  };
   const spans: [number, number][] = [];
   for (let a = 0; a < total - 1e-9; a += windowKm) spans.push([a, Math.min(a + windowKm, total)]);
   const last = spans[spans.length - 1];
@@ -168,7 +183,7 @@ export function slopeStretches(profile: ElevationProfile, windowKm: number) {
     spans[spans.length - 2][1] = last[1];
     spans.pop();
   }
-  return spans.map(([a, b]) => ({ a, b, slope: (elevAt(a) - elevAt(b)) / (b - a) }));
+  return spans.map(([a, b]) => ({ a, b, slope: (elevAtKm(profile, a) - elevAtKm(profile, b)) / (b - a) }));
 }
 
 /** One feature per windowKm stretch, sliced from the original line to keep its

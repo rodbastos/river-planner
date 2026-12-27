@@ -94,51 +94,94 @@ export async function snap([x, y]: LonLat): Promise<Candidate[]> {
   return matches.sort((a, b) => a.meters - b.meters);
 }
 
-export async function trace([start, end]: Choice) {
-  const coords: LonLat[] = [];
-  const rivers: HydroInfo['rivers'] = [];
-  const seen = new Set<number>();
+type Part = { name: string; line: LonLat[] };
+
+function branch(origin: Candidate) {
+  const parts: Part[] = [];
+  const visited = new Map([[origin.code, 0]]);
   const cells = new Set<string>();
-  let code = start.code;
-  let data = await tile(cell(start.point));
-  const disconnected = 'Take-out não alcançável a jusante. Confira os afluentes e a ordem dos pontos.';
-  while (true) {
-    if (!code) throw new Error(disconnected);
-    if (seen.has(code)) throw new Error('Ciclo na rede BHO6.');
-    seen.add(code);
-    const from = coords[coords.length - 1];
-    if (!data.offsets.has(code)) {
+  let data: Tile | undefined;
+  let vertices = 0;
+  const path = { parts, visited, code: origin.code, area: origin.area, advance };
+  async function advance() {
+    const previous = parts[parts.length - 1]?.line;
+    const from = previous ? previous[previous.length - 1] : origin.point;
+    if (!data?.offsets.has(path.code)) {
       const key = cell(from);
       cells.add(key);
       if (cells.size > 20) throw new Error('Rota de expedição muito longa. Confira os pontos ou divida a viagem.');
       data = await tile(key);
     }
-    const { name, next, line } = data.reach(code);
-    if (from && (from[0] !== line[0][0] || from[1] !== line[0][1])) {
+    const { name, next, line, area } = data.reach(path.code);
+    if (previous && (from[0] !== line[0][0] || from[1] !== line[0][1])) {
       throw new Error('Geometria descontínua na BHO6. Não foi possível ligar os trechos.');
     }
-    const first = code === start.code, last = code === end.code;
-    if (first && last && end.position <= start.position) throw new Error(disconnected);
-    const part = line.slice(first ? Math.floor(start.position) + 1 : 0, last ? Math.ceil(end.position) : undefined);
-    if (first) part.unshift(start.point);
-    if (last) part.push(end.point);
+    if (!previous) line.splice(0, Math.floor(origin.position) + 1, origin.point);
+    vertices += line.length;
+    if (vertices > 100000 + parts.length) throw new Error('Rota de expedição muito longa. Divida a viagem.');
+    if (visited.has(next)) throw new Error('Ciclo na rede BHO6.');
+    parts.push({ name, line });
+    if (next) visited.set(next, parts.length);
+    path.code = next;
+    path.area = area;
+  }
+  return path;
+}
+
+export async function trace([start, end]: Choice) {
+  const a = branch(start), b = branch(end);
+  let common = start.code === end.code ? start.code : 0;
+  // Follow both downstream chains. Drainage area only prioritizes the search;
+  // a shared reach ID, never proximity or a matching name, proves connectivity.
+  while (!common) {
+    if (!a.code && !b.code) throw new Error('Os rios não têm uma conexão na rede BHO6. Confira os pontos.');
+    const [current, other] = !b.code || (a.code && a.area <= b.area) ? [a, b] : [b, a];
+    await current.advance();
+    if (other.visited.has(current.code)) common = current.code;
+  }
+  const down = a.parts.slice(0, a.visited.get(common));
+  const up = b.parts.slice(0, b.visited.get(common));
+  // A point inside the shared reach needs only the interval between the two entries.
+  const from = start.code === common ? start.position : 0;
+  const to = end.code === common ? end.position : 0;
+  if (from !== to) {
+    const hi = from < to ? end : start;
+    const lo = Math.min(from, to);
+    const line = hi.line.slice(Math.floor(lo) + 1, Math.ceil(hi.position));
+    line.unshift(lo === 0 ? hi.line[0] : from < to ? start.point : end.point);
+    line.push(hi.point);
+    (from < to ? down : up).push({ name: hi.name, line });
+  }
+
+  const coords: LonLat[] = [];
+  const rivers: HydroInfo['rivers'] = [];
+  let total = 0;
+  function append({ name, line }: Part, upstream: boolean) {
+    const last = coords[coords.length - 1];
+    if (last && (last[0] !== line[0][0] || last[1] !== line[0][1])) {
+      throw new Error('Geometria descontínua na BHO6. Não foi possível ligar os trechos.');
+    }
     let km = 0;
-    for (const point of part) {
+    for (const point of line) {
       const prev = coords[coords.length - 1];
       if (prev && prev[0] === point[0] && prev[1] === point[1]) continue;
       if (prev) km += ellipsoid.Inverse(prev[1], prev[0], point[1], point[0]).s12! / 1000;
       coords.push(point);
     }
     if (km) {
-      if (rivers[rivers.length - 1]?.name !== name) rivers.push({ name, km: 0 });
+      const prev = rivers[rivers.length - 1];
+      if (prev?.name !== name || prev.upstream !== upstream) rivers.push({ name, km: 0, upstream });
       rivers[rivers.length - 1].km += km;
+      total += km;
     }
     if (coords.length > 100000) throw new Error('Rota de expedição muito longa. Divida a viagem.');
-    if (last) break;
-    code = next;
   }
+  for (const part of down) append(part, false);
+  const turn = total;
+  for (const part of up.reverse()) append({ ...part, line: part.line.reverse() }, true);
   if (!rivers.length) throw new Error('Os dois pontos coincidem.');
-  const info: HydroInfo = { reaches: seen.size, rivers, areas: [start.area, end.area] };
+  const info: HydroInfo = { reaches: down.length + up.length, rivers, areas: [start.area, end.area] };
+  if (total > turn) info.upstreamFromKm = turn;
   return { coords, info };
 }
 
