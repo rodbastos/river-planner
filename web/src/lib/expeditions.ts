@@ -1,5 +1,5 @@
 import {
-  collection, addDoc, doc, updateDoc, getDocs, query, where, serverTimestamp, type Timestamp,
+  collection, addDoc, deleteDoc, doc, updateDoc, getDocs, query, where, serverTimestamp, type Timestamp,
 } from 'firebase/firestore';
 import type { Feature, LineString } from 'geojson';
 import { db } from './firebase';
@@ -68,4 +68,9 @@ export async function listExpeditions(ownerId: string): Promise<Expedition[]> {
       profile: data.profileJson ? (JSON.parse(data.profileJson) as ElevationProfile) : null,
     };
   }).sort((a, b) => modified(b) - modified(a));
+}
+
+export async function deleteExpedition(id: string) {
+  if (!db) throw new Error('Firestore não configurado.');
+  await deleteDoc(doc(db, 'expeditions', id));
 }

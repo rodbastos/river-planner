@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { Bookmark, Check, Download, FileUp, FolderOpen, Pencil, Plus, Route, Save } from 'lucide-react';
+import { Bookmark, Check, Download, FileUp, FolderOpen, Pencil, Plus, Route, Save, Trash2 } from 'lucide-react';
 import { auth } from '../lib/firebase';
-import { listExpeditions, saveExpedition, type Expedition } from '../lib/expeditions';
+import { deleteExpedition, listExpeditions, saveExpedition, type Expedition } from '../lib/expeditions';
 import { lengthKm, metricsFor } from '../lib/geo';
 import { downloadText, exportKml } from '../lib/kmlExport';
 import { useStore } from '../store';
@@ -26,7 +26,8 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const [name, setName] = useState<string | null>(null);
   const [saved, setSaved] = useState<SavedRoute | null>(null);
   const [library, setLibrary] = useState(true);
-  const [busy, setBusy] = useState<'saving' | 'reading' | null>(null);
+  const [busy, setBusy] = useState<'saving' | 'reading' | 'deleting' | null>(null);
+  const [reload, setReload] = useState(0);
   const [error, setError] = useState('');
   const [drag, setDrag] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -55,6 +56,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
     setLibrary(false);
     setName(item?.name ?? '');
     setSaved(null);
+    setReload(n => n + 1);
     if (!item) {
       requestAnimationFrame(() => title.current?.focus());
       return;
@@ -67,6 +69,23 @@ export default function RouteManager({ children }: { children: ReactNode }) {
     useStore.setState({ route, putIn, takeOut, profile, chartOpen: true });
     setSaved({ id: item.id, ownerId: item.ownerId, name: item.name, route, putIn, takeOut });
     if (!profile) void useStore.getState().fetchProfile();
+  }
+
+  async function remove(item: Pick<SavedRoute, 'id' | 'ownerId' | 'name'>) {
+    if (!uid || busy || item.ownerId !== uid) return;
+    if (!window.confirm(`Excluir a rota “${item.name}”? Esta ação não pode ser desfeita.`)) return;
+    setBusy('deleting');
+    setError('');
+    try {
+      await deleteExpedition(item.id);
+      setReload(n => n + 1);
+      if (saved?.id === item.id) {
+        useStore.getState().clearAll();
+        setSaved(null);
+      }
+    } catch (e) {
+      setError(`Não foi possível excluir a rota. ${e instanceof Error ? e.message : ''}`);
+    } finally { setBusy(null); }
   }
 
   async function save() {
@@ -107,6 +126,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const accountHint = !uid ? 'Entre com o Google para salvar suas rotas.'
     : saved && saved.ownerId !== uid ? 'Entre na conta que abriu esta rota para salvar.' : '';
   const clean = saved && !dirty;
+  const ownRoute = !!saved && saved.ownerId === uid;
 
   return <>
     <section className="routes">
@@ -118,7 +138,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
         {active && <button className="btn" disabled={!!busy} aria-expanded={library}
           onClick={() => setLibrary(!library)}><FolderOpen />Abrir</button>}
       </div>
-      {library && <Library key={uid} uid={uid} open={start} />}
+      {library && <Library key={uid} uid={uid} reload={reload} busy={!!busy} open={start} remove={item => void remove(item)} />}
       {active && <>
         <label className="name">
           <input ref={title} aria-label="Nome da rota" placeholder="Nome da rota" value={name}
@@ -144,13 +164,15 @@ export default function RouteManager({ children }: { children: ReactNode }) {
               onClick={save}>{clean ? <Check /> : <Save />}
               {busy === 'saving' ? 'Salvando…' : clean ? 'Salva' : 'Salvar'}
             </button>
+            {saved && <button className="icon" title="Excluir rota salva" aria-label="Excluir rota salva"
+              disabled={!ownRoute || !!busy || !!routing} onClick={() => void remove(saved)}><Trash2 /></button>}
             <button className="btn" title="Exportar KML" onClick={() => {
               const name = label || 'Rota';
               downloadText(`${name.replace(/\s+/g, '-')}.kml`, exportKml({ name, line: route.line, putIn, takeOut }));
             }}><Download />KML</button>
           </div>
           <p role="status">{accountHint || (!label ? 'Dê um nome à rota para salvar.'
-            : busy ? 'Salvando rota…' : clean ? 'Todas as alterações salvas.' : 'Alterações não salvas.')}</p>
+            : busy === 'saving' ? 'Salvando rota…' : busy === 'deleting' ? 'Excluindo rota…' : clean ? 'Todas as alterações salvas.' : 'Alterações não salvas.')}</p>
         </>}
         {error && <p role="alert">{error}</p>}
       </>}
@@ -159,7 +181,13 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   </>;
 }
 
-function Library({ uid, open }: { uid: string | null; open: (item: Expedition) => void }) {
+function Library({ uid, open, remove, reload, busy }: {
+  uid: string | null;
+  reload: number;
+  busy: boolean;
+  open: (item: Expedition) => void;
+  remove: (item: Expedition) => void;
+}) {
   const [items, setItems] = useState<Expedition[]>([]);
   const [status, setStatus] = useState('Buscando rotas…');
   useEffect(() => {
@@ -173,14 +201,17 @@ function Library({ uid, open }: { uid: string | null; open: (item: Expedition) =
       if (active) setStatus('Não foi possível carregar as rotas.');
     });
     return () => { active = false; };
-  }, [uid]);
+  }, [uid, reload]);
 
   return <div className="library">
     <h2><Bookmark />Rotas salvas</h2>
     {!uid ? <p>Entre com o Google para abrir e salvar rotas.</p> : status && <p role="status">{status}</p>}
-    {items.map(item => <button key={item.id} onClick={() => open(item)}>
-      <FolderOpen /><span className="truncate">{item.name}</span>
-      {item.metrics && <small>{item.metrics.lengthKm.toFixed(1).replace('.', ',')} km</small>}
-    </button>)}
+    {items.map(item => <div className="library-row" key={item.id}>
+      <button className="open" onClick={() => open(item)}>
+        <FolderOpen /><span className="truncate">{item.name}</span>
+        {item.metrics && <small>{item.metrics.lengthKm.toFixed(1).replace('.', ',')} km</small>}
+      </button>
+      <button className="icon" title={`Excluir ${item.name}`} aria-label={`Excluir ${item.name}`} disabled={busy} onClick={() => remove(item)}><Trash2 /></button>
+    </div>)}
   </div>;
 }

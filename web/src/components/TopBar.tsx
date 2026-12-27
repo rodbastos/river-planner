@@ -13,8 +13,9 @@ export default function TopBar() {
     <header>
       <div className="brand">
         <Waves /><span>River<strong>Planner</strong></span>
-        <button className="btn" title="Painel de rotas" aria-expanded={sidebarOpen}
-          onClick={() => setSidebarOpen(!sidebarOpen)}><PanelLeft />Rotas</button>
+        <button className="btn" title={sidebarOpen ? 'Esconder painel de rotas' : 'Mostrar painel de rotas'}
+          aria-expanded={sidebarOpen} aria-label="Painel de rotas"
+          onClick={() => setSidebarOpen(!sidebarOpen)}><PanelLeft /></button>
       </div>
       {profile && <button className="btn" aria-pressed={chartOpen} title="Perfil da rota"
         onClick={() => setChartOpen(!chartOpen)}><ChartArea /><span>Perfil</span></button>}

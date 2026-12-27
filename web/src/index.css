@@ -94,6 +94,10 @@ dl > div:first-child dd { color: var(--river); }
 .library { margin-top: 20px; padding-top: 16px; }
 .library h2 { margin-bottom: 8px; font-size: 14px; }
 .library button { width: 100%; justify-content: flex-start; padding: 12px; background: var(--surface); margin-top: 6px; }
+.library-row { display: flex; align-items: center; gap: 4px; margin-top: 6px; background: var(--surface); border-radius: var(--radius); }
+.library-row button.open { flex: 1; min-width: 0; margin: 0; padding: 12px; background: transparent; }
+.library-row .icon { flex: none; width: auto; color: var(--muted); }
+.library-row .icon:hover:not(:disabled) { color: #ffaf96; }
 .library small { margin-left: auto; white-space: nowrap; font: 12px var(--mono); color: var(--muted); }
 .library button svg { color: var(--muted); }
 
