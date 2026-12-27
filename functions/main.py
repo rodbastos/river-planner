@@ -21,6 +21,12 @@ def sample_elevation(req: https_fn.CallableRequest) -> dict:
             code=https_fn.FunctionsErrorCode.UNAUTHENTICATED,
             message="Authentication required.",
         )
+    provider = (req.auth.token.get("firebase") or {}).get("sign_in_provider")
+    if provider == "anonymous":
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.UNAUTHENTICATED,
+            message="Anonymous sign-in is not allowed.",
+        )
 
     coords = (req.data or {}).get("coords")
     if not isinstance(coords, list) or not coords:

@@ -1,6 +1,3 @@
-import { useEffect } from 'react';
-import { signInAnonymously } from 'firebase/auth';
-import { auth } from './lib/firebase';
 import { useStore } from './store';
 import TopBar from './components/TopBar';
 import SidePanel from './components/SidePanel';
@@ -11,13 +8,6 @@ export default function App() {
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const chartOpen = useStore((s) => s.chartOpen);
   const profile = useStore((s) => s.profile);
-
-  // The elevation function requires auth; anonymous auth keeps v0.1 frictionless.
-  useEffect(() => {
-    if (auth && !auth.currentUser) {
-      signInAnonymously(auth).catch(() => {/* provider may be disabled */});
-    }
-  }, []);
 
   return (
     <div className="app">

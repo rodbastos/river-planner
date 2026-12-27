@@ -58,7 +58,10 @@ export default function SidePanel() {
       if (!active) return;
       setStatus(items.length ? '' : 'Nenhuma expedição salva.');
       setSaved(items);
-    }).catch(() => { if (active) setStatus('Não foi possível carregar as expedições.'); });
+    }).catch((e) => {
+      const code = (e as { code?: string })?.code;
+      if (active) setStatus(`Não foi possível carregar as expedições.${code ? ` (${code})` : ''}`);
+    });
     return () => { active = false; };
   }, [library, user]);
 
