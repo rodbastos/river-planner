@@ -1,0 +1,186 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { Bookmark, Check, Download, FileUp, FolderOpen, Pencil, Plus, Route, Save } from 'lucide-react';
+import { auth } from '../lib/firebase';
+import { listExpeditions, saveExpedition, type Expedition } from '../lib/expeditions';
+import { lengthKm, metricsFor } from '../lib/geo';
+import { downloadText, exportKml } from '../lib/kmlExport';
+import { useStore } from '../store';
+import type { LonLat, RouteData } from '../types';
+
+interface SavedRoute {
+  id: string;
+  ownerId: string;
+  name: string;
+  route: RouteData;
+  putIn: LonLat | null;
+  takeOut: LonLat | null;
+}
+
+export default function RouteManager({ children }: { children: ReactNode }) {
+  const route = useStore(s => s.route);
+  const putIn = useStore(s => s.putIn);
+  const takeOut = useStore(s => s.takeOut);
+  const routing = useStore(s => s.routing);
+  const [uid, setUid] = useState<string | null>(null);
+  const [name, setName] = useState<string | null>(null);
+  const [saved, setSaved] = useState<SavedRoute | null>(null);
+  const [library, setLibrary] = useState(true);
+  const [busy, setBusy] = useState<'saving' | 'reading' | null>(null);
+  const [error, setError] = useState('');
+  const [drag, setDrag] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  const title = useRef<HTMLInputElement>(null);
+  const active = name !== null;
+  const label = name?.trim() || '';
+  const dirty = saved
+    ? label !== saved.name || route !== saved.route || putIn !== saved.putIn || takeOut !== saved.takeOut
+    : !!(label || route || putIn || takeOut);
+
+  useEffect(() => auth ? onAuthStateChanged(auth, user => {
+    setUid(user && !user.isAnonymous ? user.uid : null);
+  }) : undefined, []);
+
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(e: BeforeUnloadEvent) { e.preventDefault(); e.returnValue = true; }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  function start(item?: Expedition) {
+    if (dirty && !window.confirm('Descartar as alterações não salvas desta rota?')) return;
+    useStore.getState().clearAll();
+    setError('');
+    setLibrary(false);
+    setName(item?.name ?? '');
+    setSaved(null);
+    if (!item) {
+      requestAnimationFrame(() => title.current?.focus());
+      return;
+    }
+    const { putIn, takeOut, profile, routeSource } = item;
+    const route: RouteData = {
+      line: item.route, lengthKm: lengthKm(item.route),
+      source: routeSource === 'bho6' || routeSource === 'edited' ? routeSource : 'imported',
+    };
+    useStore.setState({ route, putIn, takeOut, profile, chartOpen: true });
+    setSaved({ id: item.id, ownerId: item.ownerId, name: item.name, route, putIn, takeOut });
+    if (!profile) void useStore.getState().fetchProfile();
+  }
+
+  async function save() {
+    if (!route || !label || !uid || busy || (saved && saved.ownerId !== uid)) return;
+    setBusy('saving');
+    setError('');
+    setLibrary(false);
+    try {
+      const { profile } = useStore.getState();
+      const metrics = profile && metricsFor(route.line, 0, route.lengthKm,
+        profile.smooth[0], profile.smooth[profile.smooth.length - 1]);
+      const id = await saveExpedition(uid, {
+        name: label, route: route.line, routeSource: route.source, putIn, takeOut, profile, metrics,
+      }, saved?.id);
+      setSaved({ id, ownerId: uid, name: label, route, putIn, takeOut });
+    } catch (e) {
+      setError(`Não foi possível salvar a rota. ${e instanceof Error ? e.message : ''}`);
+    } finally { setBusy(null); }
+  }
+
+  async function read(f: File) {
+    if (busy) return;
+    setLibrary(false);
+    setBusy('reading');
+    setError('');
+    try {
+      const text = await f.text();
+      const st = useStore.getState();
+      if (st.route || st.routing) return;
+      st.importTrack(f.name, text);
+      const suggestion = useStore.getState().route?.name || f.name.replace(/\.(gpx|kml)$/i, '');
+      setName(current => current?.trim() ? current : suggestion);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Falha ao importar.');
+    } finally { setBusy(null); }
+  }
+
+  const accountHint = !uid ? 'Entre com o Google para salvar suas rotas.'
+    : saved && saved.ownerId !== uid ? 'Entre na conta que abriu esta rota para salvar.' : '';
+  const clean = saved && !dirty;
+
+  return <>
+    <section className="routes">
+      {!active && <><h2><Route />Minhas rotas</h2><div className="landscape" /></>}
+      <div className="route-actions">
+        <button className={active ? 'btn' : 'primary'} disabled={!!busy} onClick={() => start()}>
+          <Plus />Nova rota
+        </button>
+        {active && <button className="btn" disabled={!!busy} aria-expanded={library}
+          onClick={() => setLibrary(!library)}><FolderOpen />Abrir</button>}
+      </div>
+      {library && <Library key={uid} uid={uid} open={start} />}
+      {active && <>
+        <label className="name">
+          <input ref={title} aria-label="Nome da rota" placeholder="Nome da rota" value={name}
+            onChange={e => setName(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+          <Pencil />
+        </label>
+        {!route && <>
+          <input hidden type="file" accept=".kml,.gpx" ref={file}
+            onChange={e => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ''; }} />
+          <button className={`drop ${drag ? 'drag' : ''}`} disabled={!!busy || !!routing}
+            onClick={() => file.current?.click()}
+            onDragOver={e => { e.preventDefault(); setDrag(true); }}
+            onDragLeave={() => setDrag(false)}
+            onDrop={e => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) void read(f); }}>
+            <FileUp />{busy === 'reading' ? 'Importando…' : 'Importar KML ou GPX'}
+          </button>
+          <p>Importe um arquivo ou trace a rota pelos pontos abaixo para salvar.</p>
+        </>}
+        {route && <>
+          <div className="route-actions">
+            <button className="primary" disabled={!label || !!accountHint || !!busy || !!routing || !!clean}
+              onClick={save}>{clean ? <Check /> : <Save />}
+              {busy === 'saving' ? 'Salvando…' : clean ? 'Salva' : 'Salvar'}
+            </button>
+            <button className="btn" title="Exportar KML" onClick={() => {
+              const name = label || 'Rota';
+              downloadText(`${name.replace(/\s+/g, '-')}.kml`, exportKml({ name, line: route.line, putIn, takeOut }));
+            }}><Download />KML</button>
+          </div>
+          <p role="status">{accountHint || (!label ? 'Dê um nome à rota para salvar.'
+            : busy ? 'Salvando rota…' : clean ? 'Todas as alterações salvas.' : 'Alterações não salvas.')}</p>
+        </>}
+        {error && <p role="alert">{error}</p>}
+      </>}
+    </section>
+    {active && children}
+  </>;
+}
+
+function Library({ uid, open }: { uid: string | null; open: (item: Expedition) => void }) {
+  const [items, setItems] = useState<Expedition[]>([]);
+  const [status, setStatus] = useState('Buscando rotas…');
+  useEffect(() => {
+    if (!uid) return;
+    let active = true;
+    listExpeditions(uid).then(result => {
+      if (!active) return;
+      setItems(result);
+      setStatus(result.length ? '' : 'Nenhuma rota salva ainda.');
+    }).catch(() => {
+      if (active) setStatus('Não foi possível carregar as rotas.');
+    });
+    return () => { active = false; };
+  }, [uid]);
+
+  return <div className="library">
+    <h2><Bookmark />Rotas salvas</h2>
+    {!uid ? <p>Entre com o Google para abrir e salvar rotas.</p> : status && <p role="status">{status}</p>}
+    {items.map(item => <button key={item.id} onClick={() => open(item)}>
+      <FolderOpen /><span className="truncate">{item.name}</span>
+      {item.metrics && <small>{item.metrics.lengthKm.toFixed(1).replace('.', ',')} km</small>}
+    </button>)}
+  </div>;
+}

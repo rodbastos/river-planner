@@ -9,7 +9,6 @@ import { lengthKm, resample, processElevations, type SlopeScale } from './lib/ge
 import type { ElevationProfile, LonLat, RouteData, TrackImport } from './types';
 
 interface AppState {
-  expeditionName: string;
   route: RouteData | null;
   otherLines: Feature<LineString>[];
   putIn: LonLat | null;
@@ -37,7 +36,6 @@ interface AppState {
   findRivers: () => Promise<void>;
   calculateRoute: () => Promise<void>;
 
-  setExpeditionName: (n: string) => void;
   setHoverKm: (v: number | null) => void;
   setSelection: (v: [number, number] | null) => void;
   setSlopeWindowKm: (v: number) => void;
@@ -63,7 +61,6 @@ let request = 0;
 export const useStore = create<AppState>((set, get) => ({
   ...idle,
   comparison: null,
-  expeditionName: 'Nova expedição',
   route: null,
   otherLines: [],
   putIn: null,
@@ -82,7 +79,6 @@ export const useStore = create<AppState>((set, get) => ({
   sidebarOpen: true,
   picking: null,
 
-  setExpeditionName: (n) => set({ expeditionName: n }),
   setHoverKm: (v) => set({ hoverKm: v }),
   setSelection: (v) => set({ selection: v }),
   setSlopeWindowKm: (v) => set({ slopeWindowKm: v }),
@@ -153,7 +149,6 @@ export const useStore = create<AppState>((set, get) => ({
       selection: null,
       profileError: null,
     });
-    if (imp.route.name) set({ expeditionName: imp.route.name });
     void get().fetchProfile();
   },
 

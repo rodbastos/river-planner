@@ -1,5 +1,5 @@
 import {
-  collection, addDoc, getDocs, query, where, orderBy, serverTimestamp,
+  collection, addDoc, doc, updateDoc, getDocs, query, where, serverTimestamp, type Timestamp,
 } from 'firebase/firestore';
 import type { Feature, LineString } from 'geojson';
 import { db } from './firebase';
@@ -10,10 +10,10 @@ import type { ElevationProfile, RouteMetrics } from '../types';
  * and profile arrays are stored as JSON strings.
  */
 export interface ExpeditionDoc {
-  id?: string;
   ownerId: string;
   name: string;
-  createdAt?: unknown;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
   routeSource: string;
   putIn: [number, number] | null;
   takeOut: [number, number] | null;
@@ -23,44 +23,42 @@ export interface ExpeditionDoc {
 }
 
 export interface Expedition extends Omit<ExpeditionDoc, 'routeJson' | 'profileJson'> {
+  id: string;
   route: Feature<LineString>;
   profile: ElevationProfile | null;
 }
 
 export async function saveExpedition(
   ownerId: string,
-  doc: {
-    name: string;
-    route: Feature<LineString>;
-    routeSource: string;
-    putIn: [number, number] | null;
-    takeOut: [number, number] | null;
-    metrics: RouteMetrics | null;
-    profile?: ElevationProfile | null;
-  }
+  data: Pick<Expedition, 'name' | 'route' | 'routeSource' | 'putIn' | 'takeOut' | 'metrics' | 'profile'>,
+  id?: string
 ) {
   if (!db) throw new Error('Firestore não configurado.');
-  return addDoc(collection(db, 'expeditions'), {
-    name: doc.name,
-    routeSource: doc.routeSource,
-    putIn: doc.putIn,
-    takeOut: doc.takeOut,
-    metrics: doc.metrics,
-    routeJson: JSON.stringify(doc.route),
-    profileJson: doc.profile ? JSON.stringify(doc.profile) : null,
-    ownerId,
-    createdAt: serverTimestamp(),
+  const { route, profile, ...fields } = data;
+  const payload = {
+    ...fields,
+    routeJson: JSON.stringify(route),
+    profileJson: profile ? JSON.stringify(profile) : null,
+    updatedAt: serverTimestamp(),
+  };
+  if (id) {
+    await updateDoc(doc(db, 'expeditions', id), payload);
+    return id;
+  }
+  const ref = await addDoc(collection(db, 'expeditions'), {
+    ...payload, ownerId, createdAt: serverTimestamp(),
   });
+  return ref.id;
 }
 
 export async function listExpeditions(ownerId: string): Promise<Expedition[]> {
   if (!db) return [];
   const q = query(
     collection(db, 'expeditions'),
-    where('ownerId', '==', ownerId),
-    orderBy('createdAt', 'desc')
+    where('ownerId', '==', ownerId)
   );
   const snap = await getDocs(q);
+  const modified = (item: Expedition) => (item.updatedAt ?? item.createdAt)?.toMillis() ?? 0;
   return snap.docs.map((d) => {
     const data = d.data() as ExpeditionDoc;
     return {
@@ -69,5 +67,5 @@ export async function listExpeditions(ownerId: string): Promise<Expedition[]> {
       route: JSON.parse(data.routeJson) as Feature<LineString>,
       profile: data.profileJson ? (JSON.parse(data.profileJson) as ElevationProfile) : null,
     };
-  });
+  }).sort((a, b) => modified(b) - modified(a));
 }

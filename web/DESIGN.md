@@ -1,7 +1,7 @@
 # River Planner · Guia de interface
 
-O mapa é a área de trabalho. Mantenha as ações da expedição no cabeçalho,
-os dados geográficos no painel e os controles de análise junto ao gráfico.
+O mapa é a área de trabalho. Mantenha as ações da rota no topo do painel,
+os dados geográficos logo abaixo e os controles de análise junto ao gráfico.
 Não cubra o trecho selecionado com instruções ou caixas de diálogo.
 
 ## Fundamentos
@@ -24,7 +24,7 @@ Não diferencie pontos apenas pela cor: mantenha nome e posição na sequência.
 
 ## Componentes
 
-- `.primary`: uma ação principal por contexto. Na abertura, importar a rota.
+- `.primary`: uma ação principal por contexto. Na abertura, criar uma rota ou abrir uma salva. A importação é opcional após iniciar uma rota.
 - `.btn`: ações secundárias com texto e ícone Lucide. Use `aria-pressed` em modos alternáveis.
 - `.icon`: ação compacta com nome acessível. `.floating`: controle sobre a imagem.
 - `.field`: entrada com ação contextual. Mantenha a confirmação por teclado.

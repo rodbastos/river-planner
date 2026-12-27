@@ -1,11 +1,8 @@
-import { useRef, useState, useEffect } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import { auth } from '../lib/firebase';
 import { useStore } from '../store';
 import { parseCoordinates } from '../lib/geoparse';
-import { ArrowUpFromLine, ArrowUpDown, Bookmark, ChartNoAxesCombined, Check, ChevronDown, Crosshair, FileUp, FolderOpen, MapPin, Route, Waves, X } from 'lucide-react';
-import { lengthKm, metricsFor } from '../lib/geo';
-import { listExpeditions, type Expedition } from '../lib/expeditions';
+import { ArrowUpDown, ChartNoAxesCombined, Check, Crosshair, MapPin, Waves, X } from 'lucide-react';
+import { metricsFor } from '../lib/geo';
+import RouteManager from './RouteManager';
 import type { ElevationProfile } from '../types';
 import type { Choice, HydroInfo } from '../lib/hydro';
 
@@ -25,7 +22,6 @@ function fmt(v: number | null | undefined, digits = 1, suffix = ''): string {
 }
 
 export default function SidePanel() {
-  const fileRef = useRef<HTMLInputElement>(null);
   const route = useStore((s) => s.route);
   const putIn = useStore((s) => s.putIn);
   const takeOut = useStore((s) => s.takeOut);
@@ -41,53 +37,9 @@ export default function SidePanel() {
   const comparison = useStore(s => s.comparison);
   const info = route?.line.properties?.bho6 as HydroInfo | undefined;
   const st = useStore.getState;
-  const [drag, setDrag] = useState(false);
-  const [error, setError] = useState('');
-  const [library, setLibrary] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [saved, setSaved] = useState<Expedition[]>([]);
-  const [status, setStatus] = useState('');
-  useEffect(() => auth ? onAuthStateChanged(auth, setUser) : undefined, []);
-  useEffect(() => {
-    if (!library) return;
-    setSaved([]);
-    if (!user) { setStatus('Entre para ver suas expedições.'); return; }
-    let active = true;
-    setStatus('Buscando expedições…');
-    listExpeditions(user.uid).then(items => {
-      if (!active) return;
-      setStatus(items.length ? '' : 'Nenhuma expedição salva.');
-      setSaved(items);
-    }).catch((e) => {
-      const code = (e as { code?: string })?.code;
-      if (active) setStatus(`Não foi possível carregar as expedições.${code ? ` (${code})` : ''}`);
-    });
-    return () => { active = false; };
-  }, [library, user]);
 
   function showMap() {
     if (window.matchMedia('(max-width: 760px)').matches) st().setSidebarOpen(false);
-  }
-  async function onFile(f: File) {
-    try {
-      st().importTrack(f.name, await f.text());
-      setError('');
-      showMap();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Falha ao importar.');
-    }
-  }
-  function openSaved(item: Expedition) {
-    st().clearAll();
-    useStore.setState({
-      route: { line: item.route, lengthKm: lengthKm(item.route), name: item.name, source: item.routeSource === 'bho6' ? 'bho6' : 'imported' },
-      putIn: item.putIn, takeOut: item.takeOut, profile: item.profile,
-      expeditionName: item.name, chartOpen: true,
-    });
-    if (!item.profile) void st().fetchProfile();
-    setError('');
-    setLibrary(false);
-    showMap();
   }
   const a = selection ? Math.min(...selection) : 0;
   const b = selection ? Math.max(...selection) : route?.lengthKm ?? 0;
@@ -96,26 +48,10 @@ export default function SidePanel() {
 
   return <aside>
     <div className="scroll">
-      <section>
-        <h2><Route />Rota de expedição</h2>
-        <input hidden type="file" accept=".kml,.gpx" ref={fileRef}
-          onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} />
-        <div className={`drop ${drag ? 'drag' : ''} ${route ? 'loaded' : ''}`}
-          onDragOver={e => { e.preventDefault(); setDrag(true); }}
-          onDragLeave={() => setDrag(false)}
-          onDrop={e => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) void onFile(f); }}>
-          {!route && <div className="landscape" />}
-          {route && <b className="truncate">{route.name || 'Rota de expedição importada'}</b>}
-          <button className={route ? 'icon' : 'primary'} onClick={() => fileRef.current?.click()} title="Importar rota de expedição">
-            {route ? <FileUp /> : <><ArrowUpFromLine />Importar rota</>}
-          </button>
-          {!route && <p>ou arraste um arquivo KML ou GPX</p>}
-        </div>
-        {error && <p role="alert">{error}</p>}
-      </section>
+      <RouteManager>
 
       {metrics && <section>
-        <h2><ChartNoAxesCombined />{selection ? `Trecho ${fmt(a)}–${fmt(b)} km` : 'Rota de expedição total'}
+        <h2><ChartNoAxesCombined />{selection ? `Trecho ${fmt(a)}–${fmt(b)} km` : 'Resumo da rota'}
           {selection && <button className="icon ml-auto" title="Limpar seleção" onClick={() => st().setSelection(null)}><X /></button>}
         </h2>
         <dl>
@@ -216,15 +152,7 @@ export default function SidePanel() {
         </button>
         {choice && <button className="btn mt-2 w-full" onClick={() => st().setPoints(putIn, takeOut)}>Cancelar</button>}
       </section>
-    </div>
-    <div className="library">
-      <button aria-expanded={library} onClick={() => setLibrary(!library)}><Bookmark />Expedições salvas<ChevronDown className="ml-auto" /></button>
-      {library && <div>
-        {status && <p role="status">{status}</p>}
-        {saved.map(item => <button key={item.id} onClick={() => openSaved(item)}>
-          <FolderOpen /><span className="truncate">{item.name}</span>
-        </button>)}
-      </div>}
+      </RouteManager>
     </div>
   </aside>;
 }
