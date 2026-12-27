@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crosshair, Layers, LocateFixed, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
+import { Crosshair, Layers, LocateFixed, X, ChevronDown, Type, Waves, ChartNoAxesCombined, Pencil } from 'lucide-react';
 import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
@@ -8,6 +8,7 @@ import { esriCaptureDate, getProvider, listProviders } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
 import type { LonLat } from '../types';
+import RouteEditor from './RouteEditor';
 
 const EMPTY = featureCollection([]);
 // Meandros do Juruá, próximo a Carauari (AM).
@@ -100,6 +101,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const profile = useStore((s) => s.profile);
   const slopeLayer = useStore((s) => s.slopeLayer);
   const picking = useStore(s => s.picking);
+  const editing = useStore(s => s.editing);
+  const canEdit = useStore(s => !s.choice && !s.routing && !s.picking && !s.profileLoading);
   const notice = useStore(s => !s.sidebarOpen && (s.profileLoading ? 'Extraindo perfil…' : s.profileError));
   const providerId = useStore(s => s.providerId);
   const provider = getProvider(providerId);
@@ -127,7 +130,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
 
     const applySlope = () => {
       const st = useStore.getState();
-      const on = st.slopeLayer && st.route && st.profile;
+      const on = !st.editing && st.slopeLayer && st.route && st.profile;
       (map.getSource('slope') as maplibregl.GeoJSONSource | undefined)?.setData(
         on ? slopeFeatures(st.route!.line, st.profile!, st.slopeWindowKm, st.slopeScale) : EMPTY);
       if (map.getLayer('route')) map.setLayoutProperty('route', 'visibility', on ? 'none' : 'visible');
@@ -137,7 +140,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       const src = (id: string) => map.getSource(id) as maplibregl.GeoJSONSource | undefined;
       src('route')?.setData(st.route ? st.route.line : EMPTY);
       const turn = st.route?.line.properties?.bho6?.upstreamFromKm;
-      src('upstream')?.setData(st.route && turn != null ? sliceKm(st.route.line, turn, st.route.lengthKm) : EMPTY);
+      src('upstream')?.setData(!st.editing && st.route && turn != null ? sliceKm(st.route.line, turn, st.route.lengthKm) : EMPTY);
       src('others')?.setData(featureCollection(st.otherLines));
       const choice = st.choice ?? [];
       src('candidate')?.setData(featureCollection(choice.map((c, i) =>
@@ -149,14 +152,14 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       if (st.takeOut) pts.push(tpoint(st.takeOut, { role: 'takeout', label: 'Take-out' }));
       src('points')?.setData(featureCollection(pts));
       src('selection')?.setData(
-        st.route && st.selection
+        !st.editing && st.route && st.selection
           ? sliceKm(st.route.line, Math.min(...st.selection), Math.max(...st.selection))
           : EMPTY
       );
       src('hoverpt')?.setData(
         st.route && st.hoverKm != null ? tpoint(pointAtKm(st.route.line, st.hoverKm)) : EMPTY
       );
-      if (st.route) {
+      if (st.route && !st.editing) {
         const marks = [];
         for (let k = 10; k < st.route.lengthKm; k += 10) {
           marks.push(tpoint(pointAtKm(st.route.line, k), { label: `${k} km` }));
@@ -171,9 +174,16 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       addAnalysisLayers(map);
       applyData();
     });
+    let keepView = false;
     const sub = useStore.subscribe((s, prev) => {
       if (!map.getSource('route')) return;
+      if (s.editing !== prev.editing) {
+        keepView = true;
+        applyData();
+        return;
+      }
       if (s.choice !== prev.choice || s.route !== prev.route || s.putIn !== prev.putIn || s.takeOut !== prev.takeOut || s.selection !== prev.selection) {
+        keepView = false;
         applyData();
         if (s.choice && s.choice !== prev.choice) {
           map.easeTo({ center: s.choice[s.focusPoint].point, zoom: 15 });
@@ -207,7 +217,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     map.on('mousemove', (e) => {
       readout(e.lngLat.wrap());
       const st = useStore.getState();
-      if (!st.route) return;
+      if (!st.route || st.editing) return;
       const np = nearestPointOnLine(
         st.route.line,
         tpoint([e.lngLat.lng, e.lngLat.lat]),
@@ -225,7 +235,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     mapRef.current = map;
     const ro = new ResizeObserver(() => {
       map.resize();
-      if (useStore.getState().route) frame(map);
+      if (!keepView && useStore.getState().route) frame(map);
     });
     ro.observe(ref.current);
     return () => { ro.disconnect(); sub(); map.remove(); mapRef.current = null; };
@@ -316,6 +326,12 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
 
   return <div className="map" data-picking={!!picking}>
     <div ref={ref} className="h-full w-full" />
+    {editing && route && mapRef.current && <RouteEditor map={mapRef.current} line={route.line} />}
+    {!editing && route && !layers && <button className="floating edit-start" disabled={!canEdit}
+      onClick={() => {
+        mapRef.current?.stop();
+        useStore.setState({ editing: true, hoverKm: null });
+      }}><Pencil />Editar traçado</button>}
     <div className="layers floating" data-open={layers}>
       <button onClick={() => setLayers(!layers)} aria-expanded={layers}><Layers />Camadas<ChevronDown /></button>
       {layers && <div className="layer-panel">
@@ -345,9 +361,9 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       onClick={() => mapRef.current && frame(mapRef.current)}><LocateFixed /></button>
     {picking && <button className="toast" onClick={() => useStore.setState({ picking: null })}>
       Toque no mapa para marcar o {picking === 'putIn' ? 'put-in' : 'take-out'}<X /></button>}
-    {!picking && notice && <button className="toast" onClick={() => useStore.getState().setSidebarOpen(true)}>
+    {!editing && !picking && notice && <button className="toast" onClick={() => useStore.getState().setSidebarOpen(true)}>
       {notice}<ChevronDown /></button>}
-    <div className="floating coords"><Crosshair /><span ref={coords} /></div>
+    <div className="floating coords" style={{ visibility: editing ? 'hidden' : 'visible' }}><Crosshair /><span ref={coords} /></div>
     {provider.id === 'esri' && captureDate && <div className="imagery-date"
       title="Data de captura informada pela Esri para o centro do mapa neste zoom">
       Esri · Imagem no centro: {captureDate}

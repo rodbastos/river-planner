@@ -10,7 +10,57 @@ const { outputFiles } = await build({
   bundle: true, write: false, format: 'esm',
 });
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`;
-const { snap, trace, resample, processElevations } = await import(moduleUrl);
+const { snap, trace, resample, processElevations, lateralSamples, sectionMinima, straightKm,
+  prepareDrag, lengthKm, pointAtKm } = await import(moduleUrl);
+
+test('drag moves a local stretch without changing endpoints or the original track', () => {
+  const line = lineString([0, 1, 2, 3, 4, 5, 6].map(i => [i * 0.001, 0]));
+  const moved = prepareDrag(line, 3, 0, 200).finish([0.003, 0.001]);
+  const coords = moved.geometry.coordinates;
+  assert.deepEqual(coords[3], [0.003, 0.001]);
+  assert.ok(coords[2][1] > 0 && coords[2][1] < 0.001);
+  for (const i of [0, 1, 5, 6]) assert.deepEqual(coords[i], line.geometry.coordinates[i]);
+  assert.equal(line.geometry.coordinates[3][1], 0);
+  assert.ok(lengthKm(moved) > lengthKm(line));
+});
+
+test('cross sections follow the local direction, including both endpoints', () => {
+  const line = lineString([[-41, -5], [-41, -4.99], [-40.99, -4.99]]);
+  const profile = resample(line);
+  const sides = lateralSamples(line, profile, 50);
+  assert.equal(sides.length, profile.coords.length * 4);
+  for (const i of [0, profile.coords.length - 1]) {
+    const center = profile.coords[i];
+    const section = sides.slice(i * 4, i * 4 + 4);
+    assert.deepEqual(section.map(p => Math.round(straightKm(p, center) * 1000)), [25, 25, 50, 50]);
+    const axis = i === 0 ? 0 : 1;
+    assert.ok((section[0][axis] - center[axis]) * (section[3][axis] - center[axis]) < 0);
+    assert.ok(section.every(p => Math.abs(p[1 - axis] - center[1 - axis]) < 1e-7));
+  }
+});
+
+test('cross sections retain lower center samples and ignore missing DEM values', () => {
+  const raw = [100, 30, null, null];
+  const sides = [90, 80, null, 95, 40, 50, 60, 70, null, null, -2, null, null, null, null, null];
+  assert.deepEqual(sectionMinima(raw, sides, 50).get(50), [80, 30, -2, null]);
+  assert.deepEqual(raw, [100, 30, null, null]);
+});
+
+test('widening the search only samples new bands and preserves narrower profiles', () => {
+  const line = lineString([[-41, -5], [-41, -4.999]]);
+  const profile = resample(line);
+  const outer = lateralSamples(line, profile, 300, 50);
+  assert.equal(outer.length, 40);
+  assert.equal(Math.round(straightKm(profile.coords[0], outer[0]) * 1000), 75);
+  assert.equal(Math.round(straightKm(profile.coords[0], outer[19]) * 1000), 300);
+  const heights = outer.map(() => 150);
+  heights[6] = 70; // 150 m from the first station
+  heights[39] = 40; // 300 m from the second station
+  const bands = sectionMinima([100, 90], heights, 300, 50);
+  assert.deepEqual(bands.get(100), [100, 90]);
+  assert.deepEqual(bands.get(150), [70, 90]);
+  assert.deepEqual(bands.get(300), [70, 40]);
+});
 const originalFetch = globalThis.fetch;
 after(() => {
   globalThis.fetch = originalFetch;
@@ -68,6 +118,20 @@ test('both directions on the same reach and across a junction', async () => {
     assert.deepEqual(up.coords, down.coords.reverse());
   }
   assert.deepEqual(processElevations([5, 10], 0), [5, 10]);
+});
+
+test('inserting a point before a confluence preserves the turn and remeasures both legs', async () => {
+  const { coords, info } = await trace([a, b]);
+  const original = lineString(coords, { bho6: info });
+  const edited = prepareDrag(original, 0, 0.5, 0).finish([0.175, 0.21]);
+  const updated = edited.properties.bho6;
+  assert.equal(edited.geometry.coordinates.length, 4);
+  assert.ok(updated.upstreamFromKm > info.upstreamFromKm);
+  assert.equal(updated.rivers[0].km, updated.upstreamFromKm);
+  assert.deepEqual(pointAtKm(edited, updated.upstreamFromKm), J);
+  assert.ok(Math.abs(updated.rivers[1].km - info.rivers[1].km) < 1e-8);
+  assert.equal(original.geometry.coordinates.length, 3);
+  assert.ok(resample(edited).distKm.includes(updated.upstreamFromKm));
 });
 
 test('coincident points and separate outlets are not routes', async () => {

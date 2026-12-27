@@ -6,7 +6,7 @@ import type { Feature, LineString } from 'geojson';
 import { fns } from './lib/firebase';
 import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
-import { lengthKm, resample, processElevations, type SlopeScale } from './lib/geo';
+import { lateralSamples, lengthKm, PROFILE_RADII, resample, processElevations, sectionMinima, type SlopeScale } from './lib/geo';
 import type { ElevationProfile, LonLat, RouteData, TrackImport } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
@@ -34,6 +34,8 @@ function loadLayers() {
 
 interface AppState extends ReturnType<typeof loadLayers> {
   route: RouteData | null;
+  editing: boolean;
+  applyEdit: (line: Feature<LineString>) => void;
   otherLines: Feature<LineString>[];
   putIn: LonLat | null;
   takeOut: LonLat | null;
@@ -71,23 +73,35 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setTakeOut: (v: LonLat | null) => void;
   importTrack: (name: string, text: string) => void;
   loadImport: (imp: TrackImport) => void;
-  fetchProfile: () => Promise<void>;
+  fetchProfile: (radiusM?: number) => Promise<void>;
+  requestedRadiusM: number;
   setProfile: (p: ElevationProfile | null) => void;
   clearAll: () => void;
 }
 
 const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: null, routingError: null, pendingRoute: null };
 let request = 0;
+// Keep alternate profiles in memory only so saved routes don't grow with every comparison.
+const minimaCache = new WeakMap<ElevationProfile['raw'], Map<number, ElevationProfile['raw']>>();
 
 export const useStore = create<AppState>((set, get) => ({
   ...idle,
   comparison: null,
+  editing: false,
+  applyEdit: (line) => {
+    const { route, editing } = get();
+    if (!editing || !route) return;
+    set({ ...idle, editing: false, route: { ...route, line, source: 'edited', lengthKm: lengthKm(line) },
+      profile: null, selection: null, hoverKm: null, profileError: null, chartOpen: true });
+    void get().fetchProfile();
+  },
   route: null,
   otherLines: [],
   putIn: null,
   takeOut: null,
   profile: null,
   profileLoading: false,
+  requestedRadiusM: 0,
   profileError: null,
   hoverKm: null,
   selection: null,
@@ -175,35 +189,49 @@ export const useStore = create<AppState>((set, get) => ({
     void get().fetchProfile();
   },
 
-  fetchProfile: async () => {
-    const { route } = get();
-    if (!route) return;
-    if (!fns) {
-      set({ profileError: 'Firebase não configurado — sem acesso à função de elevação.' });
-      return;
-    }
-    set({ profileLoading: true, profileError: null });
+  fetchProfile: async (radiusM = 0) => {
+    const { route, profile: current } = get();
+    if (!route || (radiusM !== 0 && !PROFILE_RADII.includes(radiusM))) return;
+    set({ profileLoading: true, profileError: null, requestedRadiusM: radiusM });
     try {
-      const { distKm, coords } = resample(route.line, 0.25);
-      const call = httpsCallable<{ coords: LonLat[] }, { elevations: (number | null)[] }>(
-        fns,
-        'sample_elevation'
-      );
-      const res = await call({ coords });
+      async function sample(points: LonLat[]) {
+        if (!fns) throw new Error('Firebase unavailable');
+        const call = httpsCallable<{ coords: LonLat[] }, { elevations: ElevationProfile['raw'] }>(
+          fns, 'sample_elevation', { timeout: 300_000 }
+        );
+        const values: ElevationProfile['raw'] = [];
+        // The callable accepts at most 20,000 coordinates per request.
+        for (let i = 0; i < points.length; i += 20_000) {
+          const res = await call({ coords: points.slice(i, i + 20_000) });
+          if (get().route !== route) throw new Error('Route changed');
+          values.push(...res.data.elevations);
+        }
+        if (!values.some(v => v != null)) throw new Error('No DEM data');
+        return values;
+      }
+      const { distKm, coords } = current ?? resample(route.line, 0.25);
+      const raw = current?.raw ?? await sample(coords);
+      const cache = minimaCache.get(raw) ?? new Map<number, ElevationProfile['raw']>();
+      minimaCache.set(raw, cache);
+      if (current?.radiusM && current.minima) cache.set(current.radiusM, current.minima);
+      if (radiusM && !cache.has(radiusM)) {
+        const fromM = Math.max(0, ...PROFILE_RADII.filter(m => m < radiusM && cache.has(m)));
+        const sides = await sample(lateralSamples(route.line, { distKm, coords }, radiusM, fromM));
+        const results = sectionMinima(cache.get(fromM) ?? raw, sides, radiusM, fromM);
+        results.forEach((values, m) => cache.set(m, values));
+      }
       if (get().route !== route) return;
-      const raw = res.data.elevations;
-      const profile: ElevationProfile = {
-        distKm,
-        coords,
-        raw,
-        smooth: processElevations(raw, distKm.indexOf(route.line.properties?.bho6?.upstreamFromKm)),
-      };
+      const minima = cache.get(radiusM);
+      const smooth = processElevations(minima ?? raw,
+        distKm.indexOf(route.line.properties?.bho6?.upstreamFromKm));
+      const profile = { distKm, coords, raw, radiusM, minima, smooth };
       set({ profile, profileLoading: false });
     } catch (e) {
       if (get().route !== route) return;
       set({
         profileLoading: false,
-        profileError: e instanceof Error && 'code' in e && e.code === 'functions/unauthenticated'
+        profileError: !fns ? 'Firebase não configurado — sem acesso à função de elevação.'
+          : e instanceof Error && 'code' in e && e.code === 'functions/unauthenticated'
           ? 'Entre com o Google para consultar a elevação.'
           : 'Não foi possível obter a elevação. Verifique a conexão e tente novamente.',
       });

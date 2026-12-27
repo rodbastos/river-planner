@@ -5,6 +5,7 @@ import PlaceSearch from './PlaceSearch';
 
 export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSearch>) {
   const profile = useStore((s) => s.profile);
+  const editing = useStore(s => s.editing);
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const setSidebarOpen = useStore((s) => s.setSidebarOpen);
   const chartOpen = useStore((s) => s.chartOpen);
@@ -12,14 +13,14 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
 
   return (
     <header>
-      <button className="btn" title={sidebarOpen ? 'Esconder painel de rotas' : 'Mostrar painel de rotas'}
+      <button className="btn" disabled={editing} title={sidebarOpen ? 'Esconder painel de rotas' : 'Mostrar painel de rotas'}
         aria-expanded={sidebarOpen} aria-label="Painel de rotas"
         onClick={() => setSidebarOpen(!sidebarOpen)}><PanelLeft /></button>
       <div className="brand">
         <Waves /><span>River<strong>Planner</strong></span>
       </div>
       <PlaceSearch mapRef={mapRef} />
-      {profile && <button className="btn" aria-pressed={chartOpen} title="Perfil da rota"
+      {profile && !editing && <button className="btn" aria-pressed={chartOpen} title="Perfil da rota"
         onClick={() => setChartOpen(!chartOpen)}><ChartArea /><span>Perfil</span></button>}
       <AuthButton />
     </header>

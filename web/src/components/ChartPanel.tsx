@@ -2,12 +2,14 @@ import { useEffect, useRef } from 'react';
 import * as echarts from 'echarts';
 import { ChevronDown, X } from 'lucide-react';
 import { SLOPE_WINDOWS, useStore } from '../store';
-import { slopeSeries } from '../lib/geo';
+import { PROFILE_RADII, slopeSeries } from '../lib/geo';
 
 export default function ChartPanel() {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const profile = useStore((s) => s.profile);
+  const loading = useStore((s) => s.profileLoading);
+  const requestedRadiusM = useStore((s) => s.requestedRadiusM);
   const chartMode = useStore((s) => s.chartMode);
   const slopeWindowKm = useStore((s) => s.slopeWindowKm);
   const hoverKm = useStore((s) => s.hoverKm);
@@ -56,12 +58,13 @@ export default function ChartPanel() {
     if (!chart) return;
     if (!profile) { chart.clear(); return; }
 
-    const { distKm, raw, smooth } = profile;
+    const { distKm, smooth } = profile;
+    const raw = profile.minima ?? profile.raw;
     const slope = chartMode === 'slope' ? slopeSeries(profile, slopeWindowKm) : null;
 
     const series: any[] = chartMode === 'elevation'
       ? [
-          { name: 'Bruto', type: 'line', showSymbol: false,
+          { name: profile.radiusM ? `Mínimo ±${profile.radiusM} m` : 'Bruto', type: 'line', showSymbol: false,
             data: distKm.map((d, i) => [d, raw[i]]), lineStyle: { width: 1, opacity: 0.45, color: '#94a3b8' }, itemStyle: { color: '#94a3b8' } },
           { name: 'Tratado', type: 'line', showSymbol: false,
             data: distKm.map((d, i) => [d, smooth[i]]), lineStyle: { width: 2, color: '#52e2c0' }, itemStyle: { color: '#52e2c0' }, areaStyle: { opacity: 0.12 } },
@@ -129,6 +132,13 @@ export default function ChartPanel() {
         onChange={e => st().setSlopeWindowKm(Number(e.target.value))}>
         {SLOPE_WINDOWS.map(w => <option key={w} value={w}>{w.toLocaleString('pt-BR')} km</option>)}
       </select>}
+      <select aria-label="Busca lateral de elevação" disabled={loading}
+        title="Menor elevação a cada 25 m de cada lado do eixo. Faixas largas podem incluir outro trecho do rio ou depressões fora da calha."
+        value={loading ? requestedRadiusM : profile.radiusM ?? 0}
+        onChange={e => void st().fetchProfile(Number(e.target.value))}>
+        <option value={0}>Só eixo</option>
+        {PROFILE_RADII.map(m => <option key={m} value={m}>Mín. ±{m} m</option>)}
+      </select>
       {selection ? <button className="icon" title="Limpar seleção" onClick={() => setSelection(null)}><X /></button>
         : <span>Arraste no gráfico para analisar um trecho</span>}
       <button className="icon ml-auto" title="Recolher perfil" onClick={() => st().setChartOpen(false)}><ChevronDown /></button>

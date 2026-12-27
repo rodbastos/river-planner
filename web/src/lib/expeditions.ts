@@ -51,6 +51,11 @@ export async function saveExpedition(
   return ref.id;
 }
 
+function readProfile(json: string): ElevationProfile {
+  const { minima50m, useMinima50m, ...profile } = JSON.parse(json);
+  return useMinima50m && minima50m ? { ...profile, radiusM: 50, minima: minima50m } : profile;
+}
+
 export async function listExpeditions(ownerId: string): Promise<Expedition[]> {
   if (!db) return [];
   const q = query(
@@ -65,7 +70,7 @@ export async function listExpeditions(ownerId: string): Promise<Expedition[]> {
       ...data,
       id: d.id,
       route: JSON.parse(data.routeJson) as Feature<LineString>,
-      profile: data.profileJson ? (JSON.parse(data.profileJson) as ElevationProfile) : null,
+      profile: data.profileJson ? readProfile(data.profileJson) : null,
     };
   }).sort((a, b) => modified(b) - modified(a));
 }

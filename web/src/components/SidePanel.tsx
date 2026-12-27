@@ -72,7 +72,7 @@ export default function SidePanel() {
           }).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
         </dl>
         {profileLoading && <p role="status">Extraindo perfil do Copernicus DEM…</p>}
-        {profileError && <p role="alert">{profileError} <button className="underline" onClick={() => void st().fetchProfile()}>Tentar novamente</button></p>}
+        {profileError && <p role="alert">{profileError} <button className="underline" onClick={() => void st().fetchProfile(st().requestedRadiusM)}>Tentar novamente</button></p>}
         {profile && <p>Copernicus DEM GLO-30 · {profile.distKm.length} amostras</p>}
       </section>}
 

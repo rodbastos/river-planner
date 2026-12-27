@@ -9,6 +9,7 @@ import { useStore } from '../store';
 import type { LonLat, RouteData } from '../types';
 
 interface SavedRoute {
+  radiusM: number;
   id: string;
   ownerId: string;
   name: string;
@@ -22,6 +23,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const putIn = useStore(s => s.putIn);
   const takeOut = useStore(s => s.takeOut);
   const routing = useStore(s => s.routing);
+  const radiusM = useStore(s => s.profile?.radiusM ?? 0);
   const [uid, setUid] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null);
   const [saved, setSaved] = useState<SavedRoute | null>(null);
@@ -36,6 +38,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const label = name?.trim() || '';
   const dirty = saved
     ? label !== saved.name || route !== saved.route || putIn !== saved.putIn || takeOut !== saved.takeOut
+      || radiusM !== saved.radiusM
     : !!(label || route || putIn || takeOut);
 
   useEffect(() => auth ? onAuthStateChanged(auth, user => {
@@ -67,7 +70,8 @@ export default function RouteManager({ children }: { children: ReactNode }) {
       source: routeSource === 'bho6' || routeSource === 'edited' ? routeSource : 'imported',
     };
     useStore.setState({ route, putIn, takeOut, profile, chartOpen: true });
-    setSaved({ id: item.id, ownerId: item.ownerId, name: item.name, route, putIn, takeOut });
+    setSaved({ id: item.id, ownerId: item.ownerId, name: item.name, route, putIn, takeOut,
+      radiusM: profile?.radiusM ?? 0 });
     if (!profile) void useStore.getState().fetchProfile();
   }
 
@@ -100,7 +104,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
       const id = await saveExpedition(uid, {
         name: label, route: route.line, routeSource: route.source, putIn, takeOut, profile, metrics,
       }, saved?.id);
-      setSaved({ id, ownerId: uid, name: label, route, putIn, takeOut });
+      setSaved({ id, ownerId: uid, name: label, route, putIn, takeOut, radiusM: profile?.radiusM ?? 0 });
     } catch (e) {
       setError(`Não foi possível salvar a rota. ${e instanceof Error ? e.message : ''}`);
     } finally { setBusy(null); }

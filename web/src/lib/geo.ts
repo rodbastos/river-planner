@@ -5,6 +5,7 @@ import { featureCollection, lineString, point } from '@turf/helpers';
 import { Geodesic } from 'geographiclib-geodesic';
 import type { Feature, LineString } from 'geojson';
 import type { ElevationProfile, LonLat, RouteMetrics } from '../types';
+import type { HydroInfo } from './hydro';
 
 const ellipsoid = new Geodesic.Geodesic(6378137, 1 / 298.257222101);
 const distances = new WeakMap<Feature<LineString>, number[]>();
@@ -30,6 +31,49 @@ function chainage(line: Feature<LineString>) {
 export function lengthKm(line: Feature<LineString>) {
   const km = chainage(line);
   return km[km.length - 1];
+}
+
+/** A drag starts at a vertex or at a new point inside the segment after it. */
+export function prepareDrag(line: Feature<LineString>, index: number, fraction: number, radiusM: number) {
+  const coords = line.geometry.coordinates as LonLat[];
+  const km = chainage(line);
+  const center = fraction ? km[index] + fraction * (km[index + 1] - km[index]) : km[index];
+  const origin = pointAtKm(line, center);
+  const weights = km.map((d, i) => {
+    if (!i || i === km.length - 1) return 0;
+    if (!radiusM) return !fraction && i === index ? 1 : 0;
+    const t = Math.min(1, Math.abs(d - center) * 1000 / radiusM);
+    return (1 + Math.cos(Math.PI * t)) / 2;
+  });
+  function preview(target: LonLat) {
+    const moved = coords.map(([x, y], i): LonLat => weights[i] ? [
+      x + weights[i] * (target[0] - origin[0]),
+      y + weights[i] * (target[1] - origin[1]),
+    ] : coords[i]);
+    if (fraction) moved.splice(index + 1, 0, target);
+    return moved;
+  }
+  function finish(target: LonLat) {
+    const next = lineString(preview(target), { ...line.properties });
+    const info = line.properties?.bho6 as HydroInfo | undefined;
+    if (!info) return next;
+    // River boundaries are vertices. Follow those same vertices after insertion and displacement.
+    const distances = chainage(next);
+    let vertex = 0, end = 0, start = 0;
+    const updated = { ...info };
+    updated.rivers = info.rivers.map((river, i) => {
+      if (river.upstream && !info.rivers[i - 1]?.upstream) updated.upstreamFromKm = start;
+      end += river.km;
+      while (vertex < km.length - 1 && km[vertex] < end - 1e-7) vertex++;
+      const stop = distances[vertex + (fraction && vertex > index ? 1 : 0)];
+      const segment = { ...river, km: stop - start };
+      start = stop;
+      return segment;
+    });
+    next.properties.bho6 = updated;
+    return next;
+  }
+  return { preview, finish };
 }
 
 export function hoverDistance(line: Feature<LineString>, index: number, pos: LonLat) {
@@ -78,6 +122,44 @@ export function pointAtKm(line: Feature<LineString>, km: number): LonLat {
   }
   const t = (km - d[lo]) / (d[hi] - d[lo]);
   return [c[lo][0] + t * (c[hi][0] - c[lo][0]), c[lo][1] + t * (c[hi][1] - c[lo][1])];
+}
+
+export const PROFILE_RADII = [25, 50, 100, 150, 200, 250, 300];
+const lateralStepM = 25;
+
+export function lateralSamples(line: Feature<LineString>, profile: Pick<ElevationProfile, 'coords' | 'distKm'>,
+  radiusM: number, fromM = 0): LonLat[] {
+  const offsetsM: number[] = [];
+  for (let m = fromM + lateralStepM; m <= radiusM; m += lateralStepM) offsetsM.push(-m, m);
+  return profile.coords.flatMap(([lon, lat], i) => {
+    // Estimate the local tangent from the geometry, not the 250 m sample spacing.
+    const km = profile.distKm[i];
+    const a = pointAtKm(line, km - 0.025);
+    const b = pointAtKm(line, km + 0.025);
+    const normal = ellipsoid.Inverse(a[1], a[0], b[1], b[0]).azi1! + 90;
+    return offsetsM.map((offset): LonLat => {
+      const p = ellipsoid.Direct(lat, lon, normal, offset);
+      return [p.lon2!, p.lat2!];
+    });
+  });
+}
+
+export function sectionMinima(raw: ElevationProfile['raw'], sides: ElevationProfile['raw'],
+  radiusM: number, fromM = 0) {
+  const n = 2 * (radiusM - fromM) / lateralStepM;
+  if (sides.length !== raw.length * n) throw new Error('Incomplete cross sections');
+  const results = new Map<number, ElevationProfile['raw']>();
+  const minima = raw.slice();
+  for (let j = 0; j < n; j += 2) {
+    const distance = fromM + (j / 2 + 1) * lateralStepM;
+    for (let i = 0; i < raw.length; i++) {
+      const index = i * n + j;
+      const min = Math.min(minima[i] ?? Infinity, sides[index] ?? Infinity, sides[index + 1] ?? Infinity);
+      minima[i] = Number.isFinite(min) ? min : null;
+    }
+    if (PROFILE_RADII.includes(distance)) results.set(distance, minima.slice());
+  }
+  return results;
 }
 
 export function sliceKm(

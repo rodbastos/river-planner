@@ -158,6 +158,22 @@ dl > div:first-child dd { color: var(--river); }
 .map .maplibregl-ctrl-group button { width: 40px; height: 40px; border-color: var(--line); border-radius: 0; }
 .map .maplibregl-ctrl-icon { filter: invert(1); }
 .locate { top: 150px; right: 18px; width: 42px; padding: 0; }
+.edit-start { position: absolute; top: 68px; left: 18px; }
+.edit-start svg { color: var(--river); }
+.edit-line { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-linejoin: round; pointer-events: none; touch-action: none; }
+.edit-hit { pointer-events: stroke; cursor: grab; touch-action: none; }
+.edit-hit:active { cursor: grabbing; }
+.edit-tools {
+  position: absolute; bottom: 32px; left: 50%; transform: translateX(-50%); z-index: 3;
+  width: max-content; max-width: calc(100% - 16px); height: auto; padding: 10px; text-align: center;
+}
+.edit-tools > div { display: flex; justify-content: center; align-items: center; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+.edit-tools .primary { height: 36px; }
+.edit-tools p:first-child { color: var(--ink); }
+@media (max-width: 480px) {
+  .edit-tools .btn, .edit-tools .primary { padding: 0 8px; }
+  .edit-tools button:not(.icon) svg { display: none; }
+}
 .coords { bottom: 42px; left: 50%; transform: translateX(-50%); font: 12px var(--mono); white-space: pre; height: 32px; pointer-events: none; }
 .coords svg { width: 14px; }
 .imagery-date {
@@ -169,7 +185,7 @@ dl > div:first-child dd { color: var(--river); }
 .map .maplibregl-ctrl-attrib-button { filter: invert(1); }
 .toast { bottom: 88px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 12px 18px; width: max-content; max-width: 90%; overflow-wrap: anywhere; }
 .chart { height: clamp(200px, 31dvh, 370px); flex: none; }
-.chart-tools { padding: 10px 16px 0; }
+.chart-tools { padding: 10px 16px 0; flex-wrap: wrap; }
 @media (prefers-reduced-motion: no-preference) {
   .sidebar:not([hidden]), .chart, .layer-panel { animation: reveal .24s ease-out; }
   @keyframes reveal { from { opacity: .3; transform: translateY(6px); } }

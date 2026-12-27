@@ -18,8 +18,10 @@ export interface ElevationProfile {
   distKm: number[];
   /** Sampled coordinates along the route. */
   coords: LonLat[];
-  /** Raw DEM elevations (m). Nulls become NaN. */
+  /** Original centerline DEM samples, retained in both modes. */
   raw: (number | null)[];
+  radiusM?: number;
+  minima?: (number | null)[];
   /** Processed elevations (m) — monotonic trend, same length. */
   smooth: number[];
 }
