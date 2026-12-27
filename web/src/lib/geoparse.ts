@@ -59,7 +59,7 @@ export function parseTrackFile(name: string, text: string): TrackImport {
   const findBy = (re: RegExp) =>
     points.find((p) => re.test(String(p.properties?.name ?? ''))) ?? null;
 
-  let putIn = findBy(/embarque|put.?in|in[ií]cio|start/i);
+  let putIn = findBy(/\bembarque|put.?in|in[ií]cio|start/i);
   let takeOut = findBy(/desembarque|take.?out|fim|end/i);
   if (!putIn && !takeOut && points.length === 2) {
     [putIn, takeOut] = points;

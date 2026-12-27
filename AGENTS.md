@@ -46,7 +46,8 @@ firebase deploy              # hosting + functions + rules
 
 ## Pendências conhecidas
 
-- Region das functions assumida `southamerica-east1` no client; ajustar se o deploy for em outra.
+- Function `sample_elevation` deployada em `us-central1` (runtime python312). Deploy local exige
+  `PATH="$PWD/functions/venv/Scripts:$PATH" firebase deploy` no Windows (o CLI não ativa o venv no git-bash).
 - Auth anônimo precisa estar habilitado no console Firebase (senão `sample_elevation` retorna UNAUTHENTICATED).
 - v0.2 (não implementado): roteamento BHO6 (`cotrecho`/`nutrjus`), GeoPackage nacional.
 - KML de teste: `Tracados-Alto-Parnaiba.kml` (Riozinho→Parnaíba, ~118 km).

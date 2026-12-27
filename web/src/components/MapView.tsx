@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Crosshair, Layers, LocateFixed, X, ChevronDown } from 'lucide-react';
 import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, point as tpoint } from '@turf/helpers';
@@ -8,6 +9,23 @@ import { pointAtKm, sliceKm } from '../lib/geo';
 import type { LonLat } from '../types';
 
 const EMPTY = featureCollection([]);
+const home: LonLat = [-59.88, -3.15];
+const zoom = 10.5;
+
+function frame(map: maplibregl.Map) {
+  const { route, putIn, takeOut, selection } = useStore.getState();
+  const bounds = new maplibregl.LngLatBounds();
+  if (route) {
+    const line = selection ? sliceKm(route.line, Math.min(...selection), Math.max(...selection)) : route.line;
+    line.geometry.coordinates.forEach(c => bounds.extend(c as LonLat));
+  }
+  if (!selection) {
+    if (putIn) bounds.extend(putIn);
+    if (takeOut) bounds.extend(takeOut);
+  }
+  if (bounds.isEmpty()) map.easeTo({ center: home, zoom, bearing: 0, pitch: 0 });
+  else map.fitBounds(bounds, { padding: Math.min(78, map.getContainer().clientHeight / 4), maxZoom: 15 });
+}
 
 function addAnalysisLayers(map: maplibregl.Map) {
   if (map.getSource('route')) return;
@@ -49,7 +67,9 @@ export default function MapView() {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const route = useStore((s) => s.route);
   const showLabels = useStore((s) => s.showLabels);
-  const applyingRef = useRef<() => void>(() => {});
+  const picking = useStore(s => s.picking);
+  const [layers, setLayers] = useState(false);
+  const coords = useRef<HTMLSpanElement>(null);
 
   // init map once
   useEffect(() => {
@@ -57,8 +77,9 @@ export default function MapView() {
     const map = new maplibregl.Map({
       container: ref.current,
       style: getProvider().style({ labels: useStore.getState().showLabels }),
-      center: [-47.9, -15.8],
-      zoom: 4,
+      center: home,
+      zoom,
+      locale: { 'NavigationControl.ZoomIn': 'Aproximar', 'NavigationControl.ZoomOut': 'Afastar', 'NavigationControl.ResetBearing': 'Orientar para o norte' },
       attributionControl: { compact: true },
     });
     map.addControl(new maplibregl.NavigationControl(), 'top-right');
@@ -70,8 +91,8 @@ export default function MapView() {
       src('route')?.setData(st.route ? st.route.line : EMPTY);
       src('others')?.setData(featureCollection(st.otherLines));
       const pts = [];
-      if (st.putIn) pts.push(tpoint(st.putIn, { role: 'putin', label: 'Put-in' }));
-      if (st.takeOut) pts.push(tpoint(st.takeOut, { role: 'takeout', label: 'Take-out' }));
+      if (st.putIn) pts.push(tpoint(st.putIn, { role: 'putin', label: 'Embarque' }));
+      if (st.takeOut) pts.push(tpoint(st.takeOut, { role: 'takeout', label: 'Desembarque' }));
       src('points')?.setData(featureCollection(pts));
       src('selection')?.setData(
         st.route && st.selection
@@ -91,19 +112,36 @@ export default function MapView() {
         src('kmmarks')?.setData(EMPTY);
       }
     };
-    applyingRef.current = applyData;
-
-    map.on('load', () => {
+    map.on('style.load', () => {
       addAnalysisLayers(map);
       applyData();
     });
-    map.on('styledata', () => {
-      addAnalysisLayers(map);
-      applyData();
+    const sub = useStore.subscribe((s, prev) => {
+      if (!map.getSource('route')) return;
+      if (s.route !== prev.route || s.putIn !== prev.putIn || s.takeOut !== prev.takeOut || s.selection !== prev.selection) {
+        applyData();
+        if (s.route !== prev.route || s.selection !== prev.selection || !prev.picking) frame(map);
+      } else if (s.hoverKm !== prev.hoverKm) {
+        (map.getSource('hoverpt') as maplibregl.GeoJSONSource).setData(
+          s.route && s.hoverKm != null ? tpoint(pointAtKm(s.route.line, s.hoverKm)) : EMPTY
+        );
+      }
     });
+    map.on('click', e => {
+      setLayers(false);
+      const target = useStore.getState().picking;
+      if (target) useStore.setState({ [target]: e.lngLat.wrap().toArray(), picking: null });
+    });
+    const readout = ({ lat, lng }: maplibregl.LngLat) => {
+      if (coords.current) coords.current.textContent = `${Math.abs(lat).toFixed(5)}° ${lat < 0 ? 'S' : 'N'}   ${Math.abs(lng).toFixed(5)}° ${lng < 0 ? 'O' : 'L'}`;
+    };
+    readout(map.getCenter());
+    map.on('move', () => readout(map.getCenter().wrap()));
+    map.on('mouseout', () => useStore.getState().setHoverKm(null));
 
     // map → chart sync
     map.on('mousemove', (e) => {
+      readout(e.lngLat.wrap());
       const st = useStore.getState();
       if (!st.route) return;
       const np = nearestPointOnLine(
@@ -119,41 +157,37 @@ export default function MapView() {
     });
 
     mapRef.current = map;
-    return () => { map.remove(); mapRef.current = null; };
+    const ro = new ResizeObserver(() => map.resize());
+    ro.observe(ref.current);
+    return () => { ro.disconnect(); sub(); map.remove(); mapRef.current = null; };
   }, []);
 
-  // keep map in sync with store changes
   useEffect(() => {
-    const apply = () => {
-      const map = mapRef.current;
-      if (map && map.isStyleLoaded()) applyingRef.current();
+    const cancel = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setLayers(false); useStore.setState({ picking: null }); }
     };
-    const sub = useStore.subscribe(apply);
-    apply();
-    return sub;
+    window.addEventListener('keydown', cancel);
+    return () => window.removeEventListener('keydown', cancel);
   }, []);
 
   // basemap labels toggle → rebuild style keeping camera
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
-    const center = map.getCenter();
-    const zoom = map.getZoom();
-    const bearing = map.getBearing();
-    const pitch = map.getPitch();
+    if (!map || Boolean(map.getLayer('rp-base-labels')) === showLabels) return;
     map.setStyle(getProvider().style({ labels: showLabels }), { diff: false });
-    map.once('idle', () => map.jumpTo({ center, zoom, bearing, pitch }));
   }, [showLabels]);
 
-  // fit bounds when route changes
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !route) return;
-    const coords = route.line.geometry.coordinates as LonLat[];
-    const b = new maplibregl.LngLatBounds();
-    coords.forEach((c) => b.extend(c));
-    map.fitBounds(b, { padding: 80, duration: 800 });
-  }, [route]);
-
-  return <div ref={ref} className="h-full w-full" />;
+  return <div className="map" data-picking={!!picking}>
+    <div ref={ref} className="h-full w-full" />
+    <div className="layers">
+      <button className="floating" onClick={() => setLayers(!layers)} aria-expanded={layers}><Layers />Satélite<ChevronDown /></button>
+      {layers && <label className="floating"><input type="checkbox" checked={showLabels}
+        onChange={e => useStore.getState().setShowLabels(e.target.checked)} />Rótulos do mapa</label>}
+    </div>
+    <button className="floating locate" title={route ? 'Enquadrar percurso' : 'Centralizar mapa'}
+      onClick={() => mapRef.current && frame(mapRef.current)}><LocateFixed /></button>
+    {picking && <button className="toast" onClick={() => useStore.setState({ picking: null })}>
+      Toque no mapa para marcar o {picking === 'putIn' ? 'embarque' : 'desembarque'}<X /></button>}
+    <div className="floating coords"><Crosshair /><span ref={coords} /></div>
+  </div>;
 }

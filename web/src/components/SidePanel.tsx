@@ -4,7 +4,7 @@ import { auth } from '../lib/firebase';
 import { useStore } from '../store';
 import { parseCoordinates } from '../lib/geoparse';
 import { metricsFor } from '../lib/geo';
-import { listExpeditions, type ExpeditionDoc } from '../lib/expeditions';
+import { listExpeditions, type Expedition } from '../lib/expeditions';
 import type { ElevationProfile, LonLat, RouteMetrics } from '../types';
 
 function elevAtKm(p: ElevationProfile, km: number): number | null {
@@ -49,7 +49,7 @@ export default function SidePanel() {
   const [coordText, setCoordText] = useState('');
   const [coordTarget, setCoordTarget] = useState<'putin' | 'takeout'>('putin');
   const [coordMsg, setCoordMsg] = useState<string | null>(null);
-  const [saved, setSaved] = useState<ExpeditionDoc[]>([]);
+  const [saved, setSaved] = useState<Expedition[]>([]);
   const [importErr, setImportErr] = useState<string | null>(null);
 
   const [user, setUser] = useState<User | null>(null);

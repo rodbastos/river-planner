@@ -22,6 +22,7 @@ interface AppState {
   chartMode: 'elevation' | 'slope';
   chartOpen: boolean;
   sidebarOpen: boolean;
+  picking: 'putIn' | 'takeOut' | null;
 
   setExpeditionName: (n: string) => void;
   setHoverKm: (v: number | null) => void;
@@ -57,6 +58,7 @@ export const useStore = create<AppState>((set, get) => ({
   chartMode: 'elevation',
   chartOpen: true,
   sidebarOpen: true,
+  picking: null,
 
   setExpeditionName: (n) => set({ expeditionName: n }),
   setHoverKm: (v) => set({ hoverKm: v }),
@@ -76,6 +78,9 @@ export const useStore = create<AppState>((set, get) => ({
   loadImport: (imp) => {
     set({
       route: imp.route,
+      picking: null,
+      hoverKm: null,
+      chartOpen: true,
       otherLines: imp.otherLines,
       putIn: imp.putIn ? (imp.putIn.geometry.coordinates as LonLat) : null,
       takeOut: imp.takeOut ? (imp.takeOut.geometry.coordinates as LonLat) : null,
@@ -102,6 +107,7 @@ export const useStore = create<AppState>((set, get) => ({
         'sample_elevation'
       );
       const res = await call({ coords });
+      if (get().route !== route) return;
       const raw = res.data.elevations;
       const profile: ElevationProfile = {
         distKm,
@@ -111,6 +117,7 @@ export const useStore = create<AppState>((set, get) => ({
       };
       set({ profile, profileLoading: false });
     } catch (e) {
+      if (get().route !== route) return;
       set({
         profileLoading: false,
         profileError: e instanceof Error ? e.message : String(e),
@@ -120,6 +127,9 @@ export const useStore = create<AppState>((set, get) => ({
 
   clearAll: () =>
     set({
+      picking: null,
+      hoverKm: null,
+      profileLoading: false,
       route: null,
       otherLines: [],
       putIn: null,

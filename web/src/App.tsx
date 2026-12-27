@@ -20,14 +20,14 @@ export default function App() {
   }, []);
 
   return (
-    <div className="flex h-full flex-col bg-slate-950 text-slate-100">
+    <div className="app">
       <TopBar />
-      <div className="flex min-h-0 flex-1">
-        {sidebarOpen && <SidePanel />}
+      <div className="workspace">
+        <div className="sidebar" hidden={!sidebarOpen}><SidePanel /></div>
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1"><MapView /></div>
           {chartOpen && profile && (
-            <div className="h-64 shrink-0 border-t border-slate-700 bg-slate-900">
+            <div className="chart">
               <ChartPanel />
             </div>
           )}

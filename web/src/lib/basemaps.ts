@@ -53,7 +53,7 @@ function esriStyle(labels: boolean): StyleSpecification {
       source: 'rp-esri-labels',
     });
   }
-  return { version: 8, sources, layers };
+  return { version: 8, sources, layers, glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf' };
 }
 
 const esriProvider: BasemapProvider = {
