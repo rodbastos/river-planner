@@ -1,0 +1,106 @@
+import { useEffect, useRef } from 'react';
+import * as echarts from 'echarts';
+import { useStore } from '../store';
+import { slopeSeries } from '../lib/geo';
+
+export default function ChartPanel() {
+  const ref = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<echarts.ECharts | null>(null);
+  const profile = useStore((s) => s.profile);
+  const chartMode = useStore((s) => s.chartMode);
+  const slopeWindowKm = useStore((s) => s.slopeWindowKm);
+  const hoverKm = useStore((s) => s.hoverKm);
+  const chartOpen = useStore((s) => s.chartOpen);
+  const setHoverKm = useStore((s) => s.setHoverKm);
+  const setSelection = useStore((s) => s.setSelection);
+
+  // init
+  useEffect(() => {
+    if (!ref.current) return;
+    const chart = echarts.init(ref.current, undefined, { renderer: 'canvas' });
+    chartRef.current = chart;
+
+    chart.on('updateAxisPointer', (e: any) => {
+      const v = e.axesInfo?.[0]?.value;
+      if (typeof v === 'number') setHoverKm(v);
+    });
+    chart.on('globalout', () => setHoverKm(null));
+    chart.on('brushSelected', (params: any) => {
+      const area = params.batch?.[0]?.areas?.[0];
+      if (!area) { setSelection(null); return; }
+      let range: [number, number] | null = null;
+      if (area.coordRange) {
+        range = [area.coordRange[0], area.coordRange[1]];
+      } else if (area.range) {
+        range = [
+          chart.convertFromPixel({ xAxisIndex: 0 }, area.range[0]),
+          chart.convertFromPixel({ xAxisIndex: 0 }, area.range[1]),
+        ];
+      }
+      if (range && Math.abs(range[1] - range[0]) > 0.05) {
+        setSelection([range[0], range[1]]);
+      }
+    });
+
+    const ro = new ResizeObserver(() => chart.resize());
+    ro.observe(ref.current);
+    return () => { ro.disconnect(); chart.dispose(); chartRef.current = null; };
+  }, []);
+
+  // render data
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    if (!profile) { chart.clear(); return; }
+
+    const { distKm, raw, smooth } = profile;
+    const slope = chartMode === 'slope' ? slopeSeries(profile, slopeWindowKm) : null;
+
+    const series: any[] = chartMode === 'elevation'
+      ? [
+          { name: 'Bruto', type: 'line', showSymbol: false,
+            data: distKm.map((d, i) => [d, raw[i]]), lineStyle: { width: 1, opacity: 0.45, color: '#94a3b8' }, itemStyle: { color: '#94a3b8' } },
+          { name: 'Tratado', type: 'line', showSymbol: false,
+            data: distKm.map((d, i) => [d, smooth[i]]), lineStyle: { width: 2, color: '#0ea5e9' }, itemStyle: { color: '#0ea5e9' }, areaStyle: { opacity: 0.12 } },
+        ]
+      : [
+          { name: `Declividade (${slopeWindowKm} km)`, type: 'line', showSymbol: false,
+            data: distKm.map((d, i) => [d, slope![i]]), lineStyle: { width: 2, color: '#f59e0b' }, itemStyle: { color: '#f59e0b' }, areaStyle: { opacity: 0.15 } },
+        ];
+
+    chart.setOption(
+      {
+        animation: false,
+        grid: { left: 56, right: 24, top: 30, bottom: 44 },
+        xAxis: { type: 'value', name: 'km', max: distKm[distKm.length - 1] },
+        yAxis: {
+          type: 'value',
+          name: chartMode === 'elevation' ? 'alt (m)' : 'm/km',
+          scale: true,
+        },
+        axisPointer: { snap: true },
+        tooltip: { trigger: 'axis' },
+        legend: { top: 2 },
+        brush: { toolbox: ['lineX', 'clear'], xAxisIndex: 0, throttleType: 'debounce', throttleDelay: 80 },
+        toolbox: { feature: { brush: { type: ['lineX', 'clear'] } }, right: 12 },
+        series,
+      },
+      { notMerge: true }
+    );
+  }, [profile, chartMode, slopeWindowKm, chartOpen]);
+
+  // map → chart: move tooltip/cursor to hoverKm
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !profile) return;
+    if (hoverKm == null) { chart.dispatchAction({ type: 'hideTip' }); return; }
+    // nearest index
+    const d = profile.distKm;
+    let lo = 0, hi = d.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (d[m] < hoverKm) lo = m + 1; else hi = m; }
+    chart.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'mousemove', xAxisIndex: 0, value: d[lo] });
+  }, [hoverKm, profile]);
+
+  if (!profile) return null;
+  return <div ref={ref} className="h-full w-full" />;
+}

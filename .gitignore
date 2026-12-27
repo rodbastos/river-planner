@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.env
+.env.local
+*.local
+.venv/
+__pycache__/
+*.pyc
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.firebase/
+functions/lib/
+coverage/
+.DS_Store
+nul
+*.tsbuildinfo
