@@ -18,6 +18,25 @@ export interface BasemapProvider {
 }
 
 const ARCGIS_KEY = import.meta.env.VITE_ARCGIS_API_KEY ?? '';
+const ESRI_MAX_ZOOM = 19;
+
+export async function esriCaptureDate(lng: number, lat: number, zoom: number, signal: AbortSignal) {
+  // MapLibre uses 512px zoom levels; Esri uses 256px tiles and rounds raster zoom.
+  const level = Math.min(ESRI_MAX_ZOOM, Math.round(zoom + 1));
+  // World Imagery metadata layers: 9 at level 19 through 18 at level 10 and below.
+  const layer = Math.min(18, 28 - level);
+  const params = new URLSearchParams({
+    geometry: `${lng},${lat}`, geometryType: 'esriGeometryPoint', inSR: '4326',
+    outFields: 'SRC_DATE2', returnGeometry: 'false', f: 'json',
+  });
+  const url = `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/${layer}/query`;
+  const response = await fetch(`${url}?${params}`, { signal });
+  if (!response.ok) return null;
+  const { features } = await response.json();
+  const timestamp = features?.[0]?.attributes?.SRC_DATE2;
+  if (typeof timestamp !== 'number' || timestamp <= 0) return null;
+  return new Date(timestamp).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+}
 
 function esriStyle(labels: boolean): StyleSpecification {
   const layers: StyleSpecification['layers'] = [
@@ -34,7 +53,7 @@ function esriStyle(labels: boolean): StyleSpecification {
         `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=${ARCGIS_KEY}`,
       ],
       tileSize: 256,
-      maxzoom: 19,
+      maxzoom: ESRI_MAX_ZOOM,
       attribution:
         'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community',
     },

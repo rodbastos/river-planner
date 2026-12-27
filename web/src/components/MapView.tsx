@@ -4,7 +4,7 @@ import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
 import { SLOPE_WINDOWS, useStore } from '../store';
-import { getProvider, listProviders } from '../lib/basemaps';
+import { esriCaptureDate, getProvider, listProviders } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
 import type { LonLat } from '../types';
@@ -109,6 +109,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const rivers = useStore(s => s.rivers);
   const [layerStatus, setLayerStatus] = useState('');
   const coords = useRef<HTMLSpanElement>(null);
+  const [captureDate, setCaptureDate] = useState('');
 
   // init map once
   useEffect(() => {
@@ -232,6 +233,36 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || provider.id !== 'esri') return;
+    let timer: number;
+    let request: AbortController | undefined;
+    const cancel = () => {
+      window.clearTimeout(timer);
+      request?.abort();
+      setCaptureDate('');
+    };
+    const refresh = () => {
+      cancel();
+      timer = window.setTimeout(async () => {
+        request = new AbortController();
+        const { signal } = request;
+        const { lng, lat } = map.getCenter().wrap();
+        const date = await esriCaptureDate(lng, lat, map.getZoom(), signal).catch(() => null);
+        if (!signal.aborted) setCaptureDate(date ?? 'Data indisponível');
+      }, 350);
+    };
+    map.on('movestart', cancel);
+    map.on('moveend', refresh);
+    refresh();
+    return () => {
+      map.off('movestart', cancel);
+      map.off('moveend', refresh);
+      cancel();
+    };
+  }, [mapRef, provider.id]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map) return;
     const source = () => map.getSource('hydro') as maplibregl.GeoJSONSource | undefined;
     if (!rivers) {
@@ -317,6 +348,10 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     {!picking && notice && <button className="toast" onClick={() => useStore.getState().setSidebarOpen(true)}>
       {notice}<ChevronDown /></button>}
     <div className="floating coords"><Crosshair /><span ref={coords} /></div>
+    {provider.id === 'esri' && captureDate && <div className="imagery-date"
+      title="Data de captura informada pela Esri para o centro do mapa neste zoom">
+      Esri · Imagem no centro: {captureDate}
+    </div>}
   </div>;
 }
 

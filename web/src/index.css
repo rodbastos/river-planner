@@ -160,6 +160,10 @@ dl > div:first-child dd { color: var(--river); }
 .locate { top: 150px; right: 18px; width: 42px; padding: 0; }
 .coords { bottom: 42px; left: 50%; transform: translateX(-50%); font: 12px var(--mono); white-space: pre; height: 32px; pointer-events: none; }
 .coords svg { width: 14px; }
+.imagery-date {
+  position: absolute; bottom: 0; left: 0; padding: 4px 9px; border-radius: 0 6px 0 0;
+  background: #0e1c27dd; color: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums;
+}
 .map .maplibregl-ctrl-scale { margin: 0 0 42px 18px; background: #0e1c2777; border-color: white; color: white; text-align: center; }
 .map .maplibregl-ctrl-attrib.maplibregl-compact { background: #0e1c27dd; color: var(--ink); font-size: 10px; margin: 0; border-radius: 6px 0 0; }
 .map .maplibregl-ctrl-attrib-button { filter: invert(1); }
