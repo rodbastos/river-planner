@@ -20,7 +20,7 @@ export const firebaseConfigured = Boolean(
 export const app = firebaseConfigured ? initializeApp(firebaseConfig) : null;
 export const auth = app ? getAuth(app) : null;
 export const db = app ? getFirestore(app) : null;
-export const fns = app ? getFunctions(app, 'southamerica-east1') : null;
+export const fns = app ? getFunctions(app, 'us-central1') : null;
 
 if (app && import.meta.env.VITE_USE_EMULATOR === 'true') {
   connectAuthEmulator(auth!, 'http://127.0.0.1:9099', { disableWarnings: true });

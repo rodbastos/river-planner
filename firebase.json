@@ -7,7 +7,7 @@
     {
       "source": "functions",
       "codebase": "default",
-      "runtime": "python310",
+      "runtime": "python312",
       "ignore": ["venv", ".venv", ".git", "firebase-debug.log", "*.local"]
     }
   ],
