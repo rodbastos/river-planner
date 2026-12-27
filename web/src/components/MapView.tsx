@@ -5,7 +5,7 @@ import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
 import { useStore } from '../store';
 import { getProvider, listProviders } from '../lib/basemaps';
-import { hoverDistance, pointAtKm, sliceKm } from '../lib/geo';
+import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
 import type { LonLat } from '../types';
 
@@ -41,6 +41,7 @@ function addAnalysisLayers(map: maplibregl.Map) {
   map.addSource('candidate', { type: 'geojson', data: EMPTY });
   map.addSource('snap', { type: 'geojson', data: EMPTY });
   map.addSource('route', { type: 'geojson', data: EMPTY });
+  map.addSource('slope', { type: 'geojson', data: EMPTY });
   map.addSource('others', { type: 'geojson', data: EMPTY });
   map.addSource('selection', { type: 'geojson', data: EMPTY });
   map.addSource('points', { type: 'geojson', data: EMPTY });
@@ -51,6 +52,10 @@ function addAnalysisLayers(map: maplibregl.Map) {
     paint: { 'line-color': '#94a3b8', 'line-width': 2, 'line-dasharray': [2, 2] } });
   map.addLayer({ id: 'route', type: 'line', source: 'route',
     paint: { 'line-color': '#38bdf8', 'line-width': 3.5 } });
+  map.addLayer({ id: 'slope', type: 'line', source: 'slope',
+    paint: { 'line-width': 5.5, 'line-color': ['match', ['get', 'band'],
+      0, SLOPE_COLORS[0], 1, SLOPE_COLORS[1], 2, SLOPE_COLORS[2], 3, SLOPE_COLORS[3],
+      SLOPE_COLORS[4]] as maplibregl.ExpressionSpecification } });
   map.addLayer({ id: 'selection', type: 'line', source: 'selection',
     paint: { 'line-color': '#facc15', 'line-width': 7, 'line-opacity': 0.7 } });
   map.addLayer({ id: 'candidate', type: 'line', source: 'candidate',
@@ -90,6 +95,10 @@ export default function MapView() {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const route = useStore((s) => s.route);
   const showLabels = useStore((s) => s.showLabels);
+  const profile = useStore((s) => s.profile);
+  const slopeLayer = useStore((s) => s.slopeLayer);
+  const slopeScale = useStore((s) => s.slopeScale);
+  const slopeWindowKm = useStore((s) => s.slopeWindowKm);
   const picking = useStore(s => s.picking);
   const notice = useStore(s => !s.sidebarOpen && (s.profileLoading ? 'Extraindo perfil…' : s.profileError));
   const [providerId, setProviderId] = useState(() => getProvider().id);
@@ -115,6 +124,13 @@ export default function MapView() {
     map.addControl(new maplibregl.NavigationControl(), 'top-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
 
+    const applySlope = () => {
+      const st = useStore.getState();
+      const on = st.slopeLayer && st.route && st.profile;
+      (map.getSource('slope') as maplibregl.GeoJSONSource | undefined)?.setData(
+        on ? slopeFeatures(st.route!.line, st.profile!, st.slopeWindowKm, st.slopeScale) : EMPTY);
+      if (map.getLayer('route')) map.setLayoutProperty('route', 'visibility', on ? 'none' : 'visible');
+    };
     const applyData = () => {
       const st = useStore.getState();
       const src = (id: string) => map.getSource(id) as maplibregl.GeoJSONSource | undefined;
@@ -146,6 +162,7 @@ export default function MapView() {
       } else {
         src('kmmarks')?.setData(EMPTY);
       }
+      applySlope();
     };
     map.on('style.load', () => {
       addAnalysisLayers(map);
@@ -163,6 +180,8 @@ export default function MapView() {
           s.route && s.hoverKm != null ? tpoint(pointAtKm(s.route.line, s.hoverKm)) : EMPTY
         );
       }
+      if (s.profile !== prev.profile || s.slopeLayer !== prev.slopeLayer ||
+          s.slopeScale !== prev.slopeScale || s.slopeWindowKm !== prev.slopeWindowKm) applySlope();
     });
     map.on('click', e => {
       setLayers(false);
@@ -273,6 +292,9 @@ export default function MapView() {
         onChange={e => useStore.getState().setShowLabels(e.target.checked)} />Rótulos do mapa</label>}
       {layers && <label className="floating"><input type="checkbox" checked={rivers}
         onChange={e => setRivers(e.target.checked)} />Rios · BHO6</label>}
+      {layers && <label className="floating"><input type="checkbox" checked={slopeLayer} disabled={!route}
+        onChange={e => useStore.getState().setSlopeLayer(e.target.checked)} />Rio por declividade</label>}
+      {layers && slopeLayer && <SlopeLegend />}
       {layerStatus && <p className="floating" role="status">{layerStatus}</p>}
     </div>
     <button className="floating locate" title={route ? 'Enquadrar rota' : 'Centralizar mapa'}
@@ -282,5 +304,34 @@ export default function MapView() {
     {!picking && notice && <button className="toast" onClick={() => useStore.getState().setSidebarOpen(true)}>
       {notice}<ChevronDown /></button>}
     <div className="floating coords"><Crosshair /><span ref={coords} /></div>
+  </div>;
+}
+
+function SlopeLegend() {
+  const profile = useStore((s) => s.profile);
+  const slopeScale = useStore((s) => s.slopeScale);
+  const slopeWindowKm = useStore((s) => s.slopeWindowKm);
+  const st = useStore.getState;
+  const breaks = profile
+    ? slopeBreaks(slopeStretches(profile, slopeWindowKm).map((s) => s.slope), slopeScale)
+    : SLOPE_BREAKS;
+  const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  const labels = breaks.map((b, i) =>
+    i === 0 ? `≤ ${fmt(b)}` : `${fmt(breaks[i - 1])}–${fmt(b)}`).concat(`> ${fmt(breaks[3])}`);
+  return <div className="floating slope-legend">
+    <div>
+      <select aria-label="Escala de cores" value={slopeScale}
+        onChange={e => st().setSlopeScale(e.target.value as 'absolute' | 'relative')}>
+        <option value="absolute">Absoluta</option>
+        <option value="relative">Relativa ao rio</option>
+      </select>
+      <select aria-label="Janela da declividade" value={slopeWindowKm}
+        onChange={e => st().setSlopeWindowKm(Number(e.target.value))}>
+        {[0.5, 1, 2, 5, 10, 20].map(w => <option key={w} value={w}>{w.toLocaleString('pt-BR')} km</option>)}
+      </select>
+    </div>
+    <div className="bands">{labels.map((l, i) =>
+      <span key={i}><i style={{ background: SLOPE_COLORS[i] }} />{l}</span>)}
+      <span>m/km</span></div>
   </div>;
 }

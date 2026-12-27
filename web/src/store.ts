@@ -5,7 +5,7 @@ import { hydro, type Choice, type Candidate } from './lib/hydro';
 import type { Feature, LineString } from 'geojson';
 import { fns } from './lib/firebase';
 import { parseTrackFile } from './lib/geoparse';
-import { lengthKm, resample, processElevations } from './lib/geo';
+import { lengthKm, resample, processElevations, type SlopeScale } from './lib/geo';
 import type { ElevationProfile, LonLat, RouteData, TrackImport } from './types';
 
 interface AppState {
@@ -20,6 +20,8 @@ interface AppState {
   hoverKm: number | null;
   selection: [number, number] | null;
   slopeWindowKm: number;
+  slopeLayer: boolean;
+  slopeScale: SlopeScale;
   showLabels: boolean;
   chartMode: 'elevation' | 'slope';
   chartOpen: boolean;
@@ -39,6 +41,8 @@ interface AppState {
   setHoverKm: (v: number | null) => void;
   setSelection: (v: [number, number] | null) => void;
   setSlopeWindowKm: (v: number) => void;
+  setSlopeLayer: (v: boolean) => void;
+  setSlopeScale: (v: SlopeScale) => void;
   setShowLabels: (v: boolean) => void;
   setChartMode: (v: 'elevation' | 'slope') => void;
   setChartOpen: (v: boolean) => void;
@@ -70,6 +74,8 @@ export const useStore = create<AppState>((set, get) => ({
   hoverKm: null,
   selection: null,
   slopeWindowKm: 5,
+  slopeLayer: false,
+  slopeScale: 'absolute',
   showLabels: false,
   chartMode: 'elevation',
   chartOpen: true,
@@ -80,6 +86,8 @@ export const useStore = create<AppState>((set, get) => ({
   setHoverKm: (v) => set({ hoverKm: v }),
   setSelection: (v) => set({ selection: v }),
   setSlopeWindowKm: (v) => set({ slopeWindowKm: v }),
+  setSlopeLayer: (v) => set({ slopeLayer: v }),
+  setSlopeScale: (v) => set({ slopeScale: v }),
   setShowLabels: (v) => set({ showLabels: v }),
   setChartMode: (v) => set({ chartMode: v }),
   setChartOpen: (v) => set({ chartOpen: v }),

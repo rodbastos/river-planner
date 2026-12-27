@@ -1,7 +1,7 @@
 import length from '@turf/length';
 import distance from '@turf/distance';
 import lineSliceAlong from '@turf/line-slice-along';
-import { lineString, point } from '@turf/helpers';
+import { featureCollection, lineString, point } from '@turf/helpers';
 import { Geodesic } from 'geographiclib-geodesic';
 import type { Feature, LineString } from 'geojson';
 import type { ElevationProfile, LonLat, RouteMetrics } from '../types';
@@ -129,6 +129,63 @@ export function slopeSeries(profile: ElevationProfile, windowKm: number): number
     while (iB < distKm.length - 1 && distKm[iB] < b) iB++;
     return ((smooth[iA] - smooth[iB]) / (distKm[iB] - distKm[iA])) ;
   });
+}
+
+export type SlopeScale = 'absolute' | 'relative';
+
+export const SLOPE_COLORS = ['#5b9cf5', '#4ade80', '#facc15', '#fb923c', '#f87171'];
+export const SLOPE_BREAKS = [0.5, 1, 2, 5];
+
+/** Band breakpoints (m/km): fixed absolute bands, or fractions of the river's own maximum slope. */
+export function slopeBreaks(slopes: number[], scale: SlopeScale): number[] {
+  if (scale === 'absolute') return SLOPE_BREAKS;
+  const max = slopes.reduce((m, s) => Math.max(m, s), 0);
+  return [0.2, 0.4, 0.6, 0.8].map((f) => f * max);
+}
+
+export function slopeBand(slope: number, breaks: number[]): number {
+  let band = 0;
+  while (band < breaks.length && slope > breaks[band]) band++;
+  return band;
+}
+
+/** Partition the route into contiguous windowKm stretches with their mean slope (m/km).
+ *  A short final sliver (< half window) is merged into the last stretch. */
+export function slopeStretches(profile: ElevationProfile, windowKm: number) {
+  const { distKm, smooth } = profile;
+  const total = distKm[distKm.length - 1];
+  const step = distKm[1] - distKm[0];
+  const elevAt = (d: number) => {
+    const x = d / step;
+    const i = Math.max(0, Math.min(smooth.length - 2, Math.floor(x)));
+    const t = Math.min(1, Math.max(0, x - i));
+    return smooth[i] + t * (smooth[i + 1] - smooth[i]);
+  };
+  const spans: [number, number][] = [];
+  for (let a = 0; a < total - 1e-9; a += windowKm) spans.push([a, Math.min(a + windowKm, total)]);
+  const last = spans[spans.length - 1];
+  if (spans.length > 1 && last[1] - last[0] < windowKm / 2) {
+    spans[spans.length - 2][1] = last[1];
+    spans.pop();
+  }
+  return spans.map(([a, b]) => ({ a, b, slope: (elevAt(a) - elevAt(b)) / (b - a) }));
+}
+
+/** One feature per windowKm stretch, sliced from the original line to keep its
+ *  vertices (curves), tagged with the band of the stretch's mean slope. */
+export function slopeFeatures(
+  line: Feature<LineString>,
+  profile: ElevationProfile,
+  windowKm: number,
+  scale: SlopeScale
+) {
+  const stretches = slopeStretches(profile, windowKm);
+  const breaks = slopeBreaks(stretches.map((s) => s.slope), scale);
+  const km = chainage(line);
+  const verts = line.geometry.coordinates;
+  return featureCollection(stretches.map(({ a, b, slope }) =>
+    lineString([pointAtKm(line, a), ...verts.filter((_, j) => km[j] > a && km[j] < b), pointAtKm(line, b)],
+      { band: slopeBand(slope, breaks) })));
 }
 
 export function metricsFor(
