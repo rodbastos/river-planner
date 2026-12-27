@@ -11,6 +11,8 @@ import type { StyleSpecification } from 'maplibre-gl';
 export interface BasemapProvider {
   id: string;
   label: string;
+  /** Whether the provider supports toggling a separate labels layer. */
+  hasLabels?: boolean;
   /** MapLibre style with only the basemap (no analysis layers). */
   style: (opts: { labels: boolean }) => StyleSpecification;
 }
@@ -59,10 +61,40 @@ function esriStyle(labels: boolean): StyleSpecification {
 const esriProvider: BasemapProvider = {
   id: 'esri',
   label: 'Esri World Imagery',
+  hasLabels: true,
   style: (opts) => esriStyle(opts.labels),
 };
 
-const providers: Record<string, BasemapProvider> = { esri: esriProvider };
+function osmStyle(): StyleSpecification {
+  return {
+    version: 8,
+    sources: {
+      'rp-osm-tiles': {
+        type: 'raster',
+        tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© OpenStreetMap contributors',
+      },
+    },
+    layers: [
+      {
+        id: 'rp-base-osm',
+        type: 'raster',
+        source: 'rp-osm-tiles',
+      },
+    ],
+    glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+  };
+}
+
+const osmProvider: BasemapProvider = {
+  id: 'osm',
+  label: 'OpenStreetMap',
+  style: () => osmStyle(),
+};
+
+const providers: Record<string, BasemapProvider> = { esri: esriProvider, osm: osmProvider };
 
 export function getProvider(id?: string): BasemapProvider {
   const key = id ?? import.meta.env.VITE_DEFAULT_MAP_PROVIDER ?? 'esri';

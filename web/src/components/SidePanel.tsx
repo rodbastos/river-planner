@@ -94,7 +94,7 @@ export default function SidePanel() {
   return <aside>
     <div className="scroll">
       <section>
-        <h2><Route />Percurso</h2>
+        <h2><Route />Rota de expedição</h2>
         <input hidden type="file" accept=".kml,.gpx" ref={fileRef}
           onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} />
         <div className={`drop ${drag ? 'drag' : ''} ${route ? 'loaded' : ''}`}
@@ -102,9 +102,9 @@ export default function SidePanel() {
           onDragLeave={() => setDrag(false)}
           onDrop={e => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) void onFile(f); }}>
           {!route && <div className="landscape" />}
-          {route && <b className="truncate">{route.name || 'Percurso importado'}</b>}
-          <button className={route ? 'icon' : 'primary'} onClick={() => fileRef.current?.click()} title="Importar percurso">
-            {route ? <FileUp /> : <><ArrowUpFromLine />Importar percurso</>}
+          {route && <b className="truncate">{route.name || 'Rota de expedição importada'}</b>}
+          <button className={route ? 'icon' : 'primary'} onClick={() => fileRef.current?.click()} title="Importar rota de expedição">
+            {route ? <FileUp /> : <><ArrowUpFromLine />Importar rota</>}
           </button>
           {!route && <p>ou arraste um arquivo KML ou GPX</p>}
         </div>
@@ -112,7 +112,7 @@ export default function SidePanel() {
       </section>
 
       {metrics && <section>
-        <h2><ChartNoAxesCombined />{selection ? `Trecho ${fmt(a)}–${fmt(b)} km` : 'Percurso total'}
+        <h2><ChartNoAxesCombined />{selection ? `Trecho ${fmt(a)}–${fmt(b)} km` : 'Rota de expedição total'}
           {selection && <button className="icon ml-auto" title="Limpar seleção" onClick={() => st().setSelection(null)}><X /></button>}
         </h2>
         <dl>
@@ -136,20 +136,20 @@ export default function SidePanel() {
         <dl>
           {info.rivers.map(({ name, km }, i) => <div key={i}><dt>{name}</dt><dd>{fmt(km, 2)} km</dd></div>)}
         </dl>
-        <p>Área de drenagem · embarque → desembarque</p>
+        <p>Área de drenagem · put-in → take-out</p>
         <strong>{fmt(info.areas[0], 0)} → {fmt(info.areas[1], 0)} km²</strong>
         {comparison && <p>Importado (tracejado): {fmt(comparison.lengthKm, 2)} km · diferença de {fmt(route!.lengthKm - comparison.lengthKm, 2)} km</p>}
       </section>}
 
       <section>
-        <h2><MapPin />Pontos do percurso
+        <h2><MapPin />Pontos da rota
           <button className="icon ml-auto" disabled={!putIn || !takeOut} title="Inverter pontos"
             onClick={() => st().setPoints(takeOut, putIn)}><ArrowUpDown /></button>
         </h2>
         <div className="points">
           {(['putIn', 'takeOut'] as const).map(target => {
             const point = target === 'putIn' ? putIn : takeOut;
-            const label = target === 'putIn' ? 'Embarque' : 'Desembarque';
+            const label = target === 'putIn' ? 'Put-in' : 'Take-out';
             return <form key={target} onSubmit={e => {
               e.preventDefault();
               const field = e.currentTarget.elements.namedItem('coord') as HTMLInputElement;
@@ -181,7 +181,7 @@ export default function SidePanel() {
         {choice && candidates && <div className="candidates">
           <p>Confira os encaixes no mapa antes de seguir a jusante.</p>
           {([0, 1] as const).map(i => {
-            const label = i ? 'Desembarque' : 'Embarque';
+            const label = i ? 'Take-out' : 'Put-in';
             function focus(index: number) {
               const next = [...choice!] as Choice;
               next[i] = candidates![i][index];

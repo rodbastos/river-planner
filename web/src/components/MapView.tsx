@@ -4,7 +4,7 @@ import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
 import { useStore } from '../store';
-import { getProvider } from '../lib/basemaps';
+import { getProvider, listProviders } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm } from '../lib/geo';
 import { hydro } from '../lib/hydro';
 import type { LonLat } from '../types';
@@ -92,6 +92,10 @@ export default function MapView() {
   const showLabels = useStore((s) => s.showLabels);
   const picking = useStore(s => s.picking);
   const notice = useStore(s => !s.sidebarOpen && (s.profileLoading ? 'Extraindo perfil…' : s.profileError));
+  const [providerId, setProviderId] = useState(() => getProvider().id);
+  const provider = getProvider(providerId);
+  const basemaps = listProviders();
+  const styleKey = useRef(`${provider.id}:${Boolean(provider.hasLabels && showLabels)}`);
   const [layers, setLayers] = useState(false);
   const [rivers, setRivers] = useState(false);
   const [layerStatus, setLayerStatus] = useState('');
@@ -122,8 +126,8 @@ export default function MapView() {
       src('snap')?.setData({ type: 'FeatureCollection', features: choice.flatMap((c, i) =>
         [tpoint(c.point), lineString([i ? st.takeOut! : st.putIn!, c.point])]) });
       const pts = [];
-      if (st.putIn) pts.push(tpoint(st.putIn, { role: 'putin', label: 'Embarque' }));
-      if (st.takeOut) pts.push(tpoint(st.takeOut, { role: 'takeout', label: 'Desembarque' }));
+      if (st.putIn) pts.push(tpoint(st.putIn, { role: 'putin', label: 'Put-in' }));
+      if (st.takeOut) pts.push(tpoint(st.takeOut, { role: 'takeout', label: 'Take-out' }));
       src('points')?.setData(featureCollection(pts));
       src('selection')?.setData(
         st.route && st.selection
@@ -245,27 +249,36 @@ export default function MapView() {
     return () => window.removeEventListener('keydown', cancel);
   }, []);
 
-  // basemap labels toggle → rebuild style keeping camera
+  // basemap or labels toggle → rebuild style keeping camera
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || Boolean(map.getLayer('rp-base-labels')) === showLabels) return;
-    map.setStyle(getProvider().style({ labels: showLabels }), { diff: false });
-  }, [showLabels]);
+    if (!map) return;
+    const labels = Boolean(provider.hasLabels && showLabels);
+    const key = `${provider.id}:${labels}`;
+    if (styleKey.current === key) return;
+    styleKey.current = key;
+    map.setStyle(provider.style({ labels }), { diff: false });
+  }, [provider, showLabels]);
 
   return <div className="map" data-picking={!!picking}>
     <div ref={ref} className="h-full w-full" />
     <div className="layers">
-      <button className="floating" onClick={() => setLayers(!layers)} aria-expanded={layers}><Layers />Satélite<ChevronDown /></button>
-      {layers && <label className="floating"><input type="checkbox" checked={showLabels}
+      <button className="floating" onClick={() => setLayers(!layers)} aria-expanded={layers}><Layers />Camadas<ChevronDown /></button>
+      {layers && <label className="floating layers-base"><span>Mapa base</span>
+        <select value={providerId} onChange={e => setProviderId(e.target.value)} aria-label="Mapa base">
+          {basemaps.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+        </select>
+      </label>}
+      {layers && provider.hasLabels && <label className="floating"><input type="checkbox" checked={showLabels}
         onChange={e => useStore.getState().setShowLabels(e.target.checked)} />Rótulos do mapa</label>}
       {layers && <label className="floating"><input type="checkbox" checked={rivers}
         onChange={e => setRivers(e.target.checked)} />Rios · BHO6</label>}
       {layerStatus && <p className="floating" role="status">{layerStatus}</p>}
     </div>
-    <button className="floating locate" title={route ? 'Enquadrar percurso' : 'Centralizar mapa'}
+    <button className="floating locate" title={route ? 'Enquadrar rota' : 'Centralizar mapa'}
       onClick={() => mapRef.current && frame(mapRef.current)}><LocateFixed /></button>
     {picking && <button className="toast" onClick={() => useStore.setState({ picking: null })}>
-      Toque no mapa para marcar o {picking === 'putIn' ? 'embarque' : 'desembarque'}<X /></button>}
+      Toque no mapa para marcar o {picking === 'putIn' ? 'put-in' : 'take-out'}<X /></button>}
     {!picking && notice && <button className="toast" onClick={() => useStore.getState().setSidebarOpen(true)}>
       {notice}<ChevronDown /></button>}
     <div className="floating coords"><Crosshair /><span ref={coords} /></div>

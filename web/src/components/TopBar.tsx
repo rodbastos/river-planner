@@ -68,7 +68,7 @@ export default function TopBar() {
         <Pencil />
       </label>
       {msg && <button className="toast" role="status" onClick={() => setMsg(null)}>{msg}<X /></button>}
-      {profile && <button className="btn" aria-pressed={chartOpen} title="Perfil do percurso"
+      {profile && <button className="btn" aria-pressed={chartOpen} title="Perfil da rota"
         onClick={() => setChartOpen(!chartOpen)}><ChartArea /><span>Perfil</span></button>}
       <button title="Salvar expedição" className="btn" disabled={!route || saving} onClick={onSave}
       ><Save /><span>{saving ? 'Salvando…' : 'Salvar'}</span></button>

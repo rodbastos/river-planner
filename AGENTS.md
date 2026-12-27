@@ -31,10 +31,11 @@ firebase deploy              # hosting + functions + rules
 
 ## Decisões de arquitetura
 
-- **Basemap**: abstração em `web/src/lib/basemaps.ts`. Provider ativo: Esri World Imagery via
-  `ibasemaps-api.arcgis.com` raster tiles + `VITE_ARCGIS_API_KEY`. Labels = layer raster separado
-  (World_Boundaries_and_Places). Camadas de análise ficam em sources próprios (`route`, `selection`,
-  `points`, `hoverpt`, `kmmarks`) — troca de basemap não toca nelas (`styledata` re-adiciona).
+- **Basemap**: abstração em `web/src/lib/basemaps.ts`. Providers: Esri World Imagery (default, via
+  `ibasemaps-api.arcgis.com` raster tiles + `VITE_ARCGIS_API_KEY`) e OpenStreetMap raster. Labels Esri =
+  layer raster separado (World_Boundaries_and_Places). Usuário alterna em Camadas → Mapa base.
+  Camadas de análise ficam em sources próprios (`route`, `selection`, `points`, `hoverpt`, `kmmarks`) —
+  troca de basemap não toca nelas (`styledata` re-adiciona).
 - **Elevação**: function callable `sample_elevation` (auth obrigatória) → `functions/dem.py`
   amostra Copernicus DEM GLO-30 COGs no bucket público `copernicus-dem-30m` (S3) via rasterio/vsicurl.
   Tiles: `Copernicus_DSM_COG_10_{S|N}{lat}_00_{W|E}{lon}_DEM.tif`, 1°×1°, bilinear, cache LRU de datasets.

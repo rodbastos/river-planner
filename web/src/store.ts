@@ -99,7 +99,7 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       const [a, b] = await Promise.all([hydro('snap', putIn), hydro('snap', takeOut)]);
       if (id !== request) return;
-      if (!a.length || !b.length) throw new Error(`Sem rio a 300 m do ${!a.length ? 'embarque' : 'desembarque'}. Aproxime o ponto do eixo do rio.`);
+      if (!a.length || !b.length) throw new Error(`Sem rio a 300 m do ${!a.length ? 'put-in' : 'take-out'}. Aproxime o ponto do eixo do rio.`);
       set({ candidates: [a, b], choice: [a[0], b[0]], routing: null });
     } catch (e) {
       if (id === request) set({ routing: null, routingError: (e as Error).message });

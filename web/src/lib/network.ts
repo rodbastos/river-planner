@@ -101,7 +101,7 @@ export async function trace([start, end]: Choice) {
   const cells = new Set<string>();
   let code = start.code;
   let data = await tile(cell(start.point));
-  const disconnected = 'Desembarque não alcançável a jusante. Confira os afluentes e a ordem dos pontos.';
+  const disconnected = 'Take-out não alcançável a jusante. Confira os afluentes e a ordem dos pontos.';
   while (true) {
     if (!code) throw new Error(disconnected);
     if (seen.has(code)) throw new Error('Ciclo na rede BHO6.');
@@ -110,7 +110,7 @@ export async function trace([start, end]: Choice) {
     if (!data.offsets.has(code)) {
       const key = cell(from);
       cells.add(key);
-      if (cells.size > 20) throw new Error('Percurso muito longo. Confira os pontos ou divida a viagem.');
+      if (cells.size > 20) throw new Error('Rota de expedição muito longa. Confira os pontos ou divida a viagem.');
       data = await tile(key);
     }
     const { name, next, line } = data.reach(code);
@@ -133,7 +133,7 @@ export async function trace([start, end]: Choice) {
       if (rivers[rivers.length - 1]?.name !== name) rivers.push({ name, km: 0 });
       rivers[rivers.length - 1].km += km;
     }
-    if (coords.length > 100000) throw new Error('Percurso muito longo. Divida a viagem.');
+    if (coords.length > 100000) throw new Error('Rota de expedição muito longa. Divida a viagem.');
     if (last) break;
     code = next;
   }

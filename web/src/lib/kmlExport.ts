@@ -18,8 +18,8 @@ export function exportKml(opts: {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"><Document>
 <name>${esc(opts.name)}</name>
-${opts.putIn ? pt('Embarque', opts.putIn) : ''}
-${opts.takeOut ? pt('Desembarque', opts.takeOut) : ''}
+${opts.putIn ? pt('Put-in', opts.putIn) : ''}
+${opts.takeOut ? pt('Take-out', opts.takeOut) : ''}
 <Placemark><name>${esc(opts.name)}</name>
 <Style><LineStyle><color>ff00ffff</color><width>3</width></LineStyle></Style>
 <LineString><tessellate>1</tessellate><coordinates>${coords}</coordinates></LineString>
