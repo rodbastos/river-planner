@@ -2,15 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { Crosshair, Layers, LocateFixed, X, ChevronDown } from 'lucide-react';
 import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
-import { featureCollection, point as tpoint } from '@turf/helpers';
+import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
 import { useStore } from '../store';
 import { getProvider } from '../lib/basemaps';
-import { pointAtKm, sliceKm } from '../lib/geo';
+import { hoverDistance, pointAtKm, sliceKm } from '../lib/geo';
+import { hydro } from '../lib/hydro';
 import type { LonLat } from '../types';
 
 const EMPTY = featureCollection([]);
-const home: LonLat = [-59.88, -3.15];
-const zoom = 10.5;
+// Meandros do Juruá, próximo a Carauari (AM).
+const home: LonLat = [-66.802, -4.83];
+const zoom = 11.65;
 
 function frame(map: maplibregl.Map) {
   const { route, putIn, takeOut, selection } = useStore.getState();
@@ -24,11 +26,20 @@ function frame(map: maplibregl.Map) {
     if (takeOut) bounds.extend(takeOut);
   }
   if (bounds.isEmpty()) map.easeTo({ center: home, zoom, bearing: 0, pitch: 0 });
-  else map.fitBounds(bounds, { padding: Math.min(78, map.getContainer().clientHeight / 4), maxZoom: 15 });
+  else map.fitBounds(bounds, {
+    padding: Math.min(78, map.getContainer().clientHeight / 4),
+    maxZoom: 15, linear: true, duration: 550,
+  });
 }
 
 function addAnalysisLayers(map: maplibregl.Map) {
   if (map.getSource('route')) return;
+  map.addSource('hydro', { type: 'geojson', data: EMPTY, attribution: 'Hidrografia: ANA · BHO6' });
+  map.addLayer({ id: 'hydro', type: 'line', source: 'hydro',
+    paint: { 'line-color': '#8ee6ff', 'line-opacity': 0.75,
+      'line-width': ['match', ['get', 'rank'], 2, 2.5, 1, 1.6, 0.9] } });
+  map.addSource('candidate', { type: 'geojson', data: EMPTY });
+  map.addSource('snap', { type: 'geojson', data: EMPTY });
   map.addSource('route', { type: 'geojson', data: EMPTY });
   map.addSource('others', { type: 'geojson', data: EMPTY });
   map.addSource('selection', { type: 'geojson', data: EMPTY });
@@ -42,6 +53,18 @@ function addAnalysisLayers(map: maplibregl.Map) {
     paint: { 'line-color': '#38bdf8', 'line-width': 3.5 } });
   map.addLayer({ id: 'selection', type: 'line', source: 'selection',
     paint: { 'line-color': '#facc15', 'line-width': 7, 'line-opacity': 0.7 } });
+  map.addLayer({ id: 'candidate', type: 'line', source: 'candidate',
+    paint: { 'line-color': ['get', 'color'], 'line-width': 5 } });
+  map.addLayer({ id: 'flow', type: 'symbol', source: 'candidate',
+    layout: { 'symbol-placement': 'line', 'symbol-spacing': 65, 'text-field': '›',
+      'text-keep-upright': false, 'text-size': 22, 'text-allow-overlap': true },
+    paint: { 'text-color': '#092b2b' } });
+  map.addLayer({ id: 'offset', type: 'line', source: 'snap',
+    filter: ['==', '$type', 'LineString'],
+    paint: { 'line-color': '#fff', 'line-width': 2, 'line-dasharray': [2, 2] } });
+  map.addLayer({ id: 'snap', type: 'circle', source: 'snap',
+    filter: ['==', '$type', 'Point'],
+    paint: { 'circle-color': '#102733', 'circle-radius': 5, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
   map.addLayer({ id: 'kmmarks', type: 'symbol', source: 'kmmarks',
     layout: { 'text-field': ['get', 'label'], 'text-size': 11,
       'text-offset': [0.6, 0], 'text-anchor': 'left' },
@@ -51,7 +74,7 @@ function addAnalysisLayers(map: maplibregl.Map) {
   map.addLayer({ id: 'points', type: 'circle', source: 'points',
     paint: {
       'circle-radius': 7, 'circle-stroke-width': 2, 'circle-stroke-color': '#fff',
-      'circle-color': ['match', ['get', 'role'], 'putin', '#22c55e', 'takeout', '#ef4444', '#f59e0b'],
+      'circle-color': ['match', ['get', 'role'], 'putin', '#52e2c0', 'takeout', '#ffbc71', '#f59e0b'],
     } });
   map.addLayer({ id: 'pointlabels', type: 'symbol', source: 'points',
     layout: { 'text-field': ['get', 'label'], 'text-size': 12,
@@ -68,7 +91,10 @@ export default function MapView() {
   const route = useStore((s) => s.route);
   const showLabels = useStore((s) => s.showLabels);
   const picking = useStore(s => s.picking);
+  const notice = useStore(s => !s.sidebarOpen && (s.profileLoading ? 'Extraindo perfil…' : s.profileError));
   const [layers, setLayers] = useState(false);
+  const [rivers, setRivers] = useState(false);
+  const [layerStatus, setLayerStatus] = useState('');
   const coords = useRef<HTMLSpanElement>(null);
 
   // init map once
@@ -90,6 +116,11 @@ export default function MapView() {
       const src = (id: string) => map.getSource(id) as maplibregl.GeoJSONSource | undefined;
       src('route')?.setData(st.route ? st.route.line : EMPTY);
       src('others')?.setData(featureCollection(st.otherLines));
+      const choice = st.choice ?? [];
+      src('candidate')?.setData(featureCollection(choice.map((c, i) =>
+        lineString(c.line, { color: i ? '#ffbc71' : '#52e2c0' }))));
+      src('snap')?.setData({ type: 'FeatureCollection', features: choice.flatMap((c, i) =>
+        [tpoint(c.point), lineString([i ? st.takeOut! : st.putIn!, c.point])]) });
       const pts = [];
       if (st.putIn) pts.push(tpoint(st.putIn, { role: 'putin', label: 'Embarque' }));
       if (st.takeOut) pts.push(tpoint(st.takeOut, { role: 'takeout', label: 'Desembarque' }));
@@ -118,9 +149,11 @@ export default function MapView() {
     });
     const sub = useStore.subscribe((s, prev) => {
       if (!map.getSource('route')) return;
-      if (s.route !== prev.route || s.putIn !== prev.putIn || s.takeOut !== prev.takeOut || s.selection !== prev.selection) {
+      if (s.choice !== prev.choice || s.route !== prev.route || s.putIn !== prev.putIn || s.takeOut !== prev.takeOut || s.selection !== prev.selection) {
         applyData();
-        if (s.route !== prev.route || s.selection !== prev.selection || !prev.picking) frame(map);
+        if (s.choice && s.choice !== prev.choice) {
+          map.easeTo({ center: s.choice[s.focusPoint].point, zoom: 15 });
+        } else if (s.route !== prev.route || s.selection !== prev.selection || !prev.picking) frame(map);
       } else if (s.hoverKm !== prev.hoverKm) {
         (map.getSource('hoverpt') as maplibregl.GeoJSONSource).setData(
           s.route && s.hoverKm != null ? tpoint(pointAtKm(s.route.line, s.hoverKm)) : EMPTY
@@ -130,7 +163,12 @@ export default function MapView() {
     map.on('click', e => {
       setLayers(false);
       const target = useStore.getState().picking;
-      if (target) useStore.setState({ [target]: e.lngLat.wrap().toArray(), picking: null });
+      if (target) {
+        const st = useStore.getState();
+        const point = e.lngLat.wrap().toArray() as LonLat;
+        if (target === 'putIn') st.setPutIn(point); else st.setTakeOut(point);
+        if (window.matchMedia('(max-width: 760px)').matches) st.setSidebarOpen(true);
+      }
     });
     const readout = ({ lat, lng }: maplibregl.LngLat) => {
       if (coords.current) coords.current.textContent = `${Math.abs(lat).toFixed(5)}° ${lat < 0 ? 'S' : 'N'}   ${Math.abs(lng).toFixed(5)}° ${lng < 0 ? 'O' : 'L'}`;
@@ -150,17 +188,54 @@ export default function MapView() {
         { units: 'kilometers' }
       );
       if ((np.properties?.dist ?? Infinity) < 2) {
-        st.setHoverKm(np.properties!.location);
+        st.setHoverKm(st.route.line.properties?.bho6
+          ? hoverDistance(st.route.line, np.properties!.index, np.geometry.coordinates as LonLat)
+          : np.properties!.location);
       } else if (st.hoverKm !== null) {
         st.setHoverKm(null);
       }
     });
 
     mapRef.current = map;
-    const ro = new ResizeObserver(() => map.resize());
+    const ro = new ResizeObserver(() => {
+      map.resize();
+      if (useStore.getState().route) frame(map);
+    });
     ro.observe(ref.current);
     return () => { ro.disconnect(); sub(); map.remove(); mapRef.current = null; };
   }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const source = () => map.getSource('hydro') as maplibregl.GeoJSONSource | undefined;
+    if (!rivers) {
+      source()?.setData(EMPTY);
+      setLayerStatus('');
+      return;
+    }
+    let serial = 0;
+    const refresh = async () => {
+      const id = ++serial;
+      const b = map.getBounds();
+      setLayerStatus('Carregando rios…');
+      try {
+        const groups = await hydro('view', {
+          bounds: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: map.getZoom(),
+        });
+        if (id !== serial) return;
+        source()?.setData(featureCollection(groups.flatMap((lines, rank) =>
+          lines.length ? [multiLineString(lines, { rank })] : [])));
+        setLayerStatus('');
+      } catch {
+        if (id === serial) setLayerStatus('Rede BHO6 indisponível');
+      }
+    };
+    map.on('moveend', refresh);
+    map.on('style.load', refresh);
+    void refresh();
+    return () => { serial++; map.off('moveend', refresh); map.off('style.load', refresh); };
+  }, [rivers]);
 
   useEffect(() => {
     const cancel = (e: KeyboardEvent) => {
@@ -183,11 +258,16 @@ export default function MapView() {
       <button className="floating" onClick={() => setLayers(!layers)} aria-expanded={layers}><Layers />Satélite<ChevronDown /></button>
       {layers && <label className="floating"><input type="checkbox" checked={showLabels}
         onChange={e => useStore.getState().setShowLabels(e.target.checked)} />Rótulos do mapa</label>}
+      {layers && <label className="floating"><input type="checkbox" checked={rivers}
+        onChange={e => setRivers(e.target.checked)} />Rios · BHO6</label>}
+      {layerStatus && <p className="floating" role="status">{layerStatus}</p>}
     </div>
     <button className="floating locate" title={route ? 'Enquadrar percurso' : 'Centralizar mapa'}
       onClick={() => mapRef.current && frame(mapRef.current)}><LocateFixed /></button>
     {picking && <button className="toast" onClick={() => useStore.setState({ picking: null })}>
       Toque no mapa para marcar o {picking === 'putIn' ? 'embarque' : 'desembarque'}<X /></button>}
+    {!picking && notice && <button className="toast" onClick={() => useStore.getState().setSidebarOpen(true)}>
+      {notice}<ChevronDown /></button>}
     <div className="floating coords"><Crosshair /><span ref={coords} /></div>
   </div>;
 }

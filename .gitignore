@@ -16,3 +16,5 @@ coverage/
 nul
 *.tsbuildinfo
 venv/
+data/
+web/public/bho6/

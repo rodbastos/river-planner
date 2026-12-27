@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import * as echarts from 'echarts';
+import { ChevronDown, X } from 'lucide-react';
 import { useStore } from '../store';
 import { slopeSeries } from '../lib/geo';
 
@@ -13,6 +14,8 @@ export default function ChartPanel() {
   const chartOpen = useStore((s) => s.chartOpen);
   const setHoverKm = useStore((s) => s.setHoverKm);
   const setSelection = useStore((s) => s.setSelection);
+  const selection = useStore(s => s.selection);
+  const st = useStore.getState;
 
   // init
   useEffect(() => {
@@ -25,8 +28,8 @@ export default function ChartPanel() {
       if (typeof v === 'number') setHoverKm(v);
     });
     chart.on('globalout', () => setHoverKm(null));
-    chart.on('brushSelected', (params: any) => {
-      const area = params.batch?.[0]?.areas?.[0];
+    chart.on('brushEnd', (params: any) => {
+      const area = params.areas?.[0];
       if (!area) { setSelection(null); return; }
       let range: [number, number] | null = null;
       if (area.coordRange) {
@@ -39,7 +42,7 @@ export default function ChartPanel() {
       }
       if (range && Math.abs(range[1] - range[0]) > 0.05) {
         setSelection([range[0], range[1]]);
-      }
+      } else setSelection(null);
     });
 
     const ro = new ResizeObserver(() => chart.resize());
@@ -61,7 +64,7 @@ export default function ChartPanel() {
           { name: 'Bruto', type: 'line', showSymbol: false,
             data: distKm.map((d, i) => [d, raw[i]]), lineStyle: { width: 1, opacity: 0.45, color: '#94a3b8' }, itemStyle: { color: '#94a3b8' } },
           { name: 'Tratado', type: 'line', showSymbol: false,
-            data: distKm.map((d, i) => [d, smooth[i]]), lineStyle: { width: 2, color: '#0ea5e9' }, itemStyle: { color: '#0ea5e9' }, areaStyle: { opacity: 0.12 } },
+            data: distKm.map((d, i) => [d, smooth[i]]), lineStyle: { width: 2, color: '#52e2c0' }, itemStyle: { color: '#52e2c0' }, areaStyle: { opacity: 0.12 } },
         ]
       : [
           { name: `Declividade (${slopeWindowKm} km)`, type: 'line', showSymbol: false,
@@ -71,23 +74,32 @@ export default function ChartPanel() {
     chart.setOption(
       {
         animation: false,
-        grid: { left: 56, right: 24, top: 30, bottom: 44 },
-        xAxis: { type: 'value', name: 'km', max: distKm[distKm.length - 1] },
+        textStyle: { color: '#b4c7d0', fontFamily: 'Manrope Variable' },
+        grid: { left: 52, right: 38, top: 38, bottom: 32 },
+        xAxis: { type: 'value', name: 'km', max: distKm[distKm.length - 1],
+          axisLabel: { hideOverlap: true }, splitLine: { lineStyle: { color: '#243744' } } },
         yAxis: {
           type: 'value',
           name: chartMode === 'elevation' ? 'alt (m)' : 'm/km',
           scale: true,
+          splitLine: { lineStyle: { color: '#243744' } },
         },
         axisPointer: { snap: true },
-        tooltip: { trigger: 'axis' },
-        legend: { top: 2 },
-        brush: { toolbox: ['lineX', 'clear'], xAxisIndex: 0, throttleType: 'debounce', throttleDelay: 80 },
-        toolbox: { feature: { brush: { type: ['lineX', 'clear'] } }, right: 12 },
+        tooltip: { trigger: 'axis', confine: true, backgroundColor: '#132632', textStyle: { color: '#fff' } },
+        legend: { top: 2, textStyle: { color: '#b4c7d0' } },
+        brush: { toolbox: [], xAxisIndex: 0, brushStyle: { color: '#ffbf4733', borderColor: '#ffbf47' } },
+        toolbox: { show: false },
         series,
       },
       { notMerge: true }
     );
+    chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'lineX', brushMode: 'single' } });
   }, [profile, chartMode, slopeWindowKm, chartOpen]);
+
+  useEffect(() => {
+    chartRef.current?.dispatchAction({ type: 'brush', areas: selection
+      ? [{ brushType: 'lineX', xAxisIndex: 0, coordRange: selection }] : [] });
+  }, [selection, profile, chartMode, slopeWindowKm]);
 
   // map → chart: move tooltip/cursor to hoverKm
   useEffect(() => {
@@ -98,9 +110,24 @@ export default function ChartPanel() {
     const d = profile.distKm;
     let lo = 0, hi = d.length - 1;
     while (lo < hi) { const m = (lo + hi) >> 1; if (d[m] < hoverKm) lo = m + 1; else hi = m; }
-    chart.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'mousemove', xAxisIndex: 0, value: d[lo] });
+    chart.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: lo }, { silent: true });
   }, [hoverKm, profile]);
 
   if (!profile) return null;
-  return <div ref={ref} className="h-full w-full" />;
+  return <>
+    <div className="chart-tools">
+      {(['elevation', 'slope'] as const).map(mode => <button className="btn" key={mode}
+        aria-pressed={mode === chartMode} onClick={() => st().setChartMode(mode)}>
+        {mode === 'elevation' ? 'Elevação' : 'Declividade'}
+      </button>)}
+      {chartMode === 'slope' && <select aria-label="Janela da declividade" value={slopeWindowKm}
+        onChange={e => st().setSlopeWindowKm(Number(e.target.value))}>
+        {[0.5, 1, 2, 5, 10, 20].map(w => <option key={w} value={w}>{w.toLocaleString('pt-BR')} km</option>)}
+      </select>}
+      {selection ? <button className="icon" title="Limpar seleção" onClick={() => setSelection(null)}><X /></button>
+        : <span>Arraste no gráfico para analisar um trecho</span>}
+      <button className="icon ml-auto" title="Recolher perfil" onClick={() => st().setChartOpen(false)}><ChevronDown /></button>
+    </div>
+    <div ref={ref} className="min-h-0 flex-1" />
+  </>;
 }

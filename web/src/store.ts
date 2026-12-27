@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import { httpsCallable } from 'firebase/functions';
+import { lineString } from '@turf/helpers';
+import { hydro, type Choice, type Candidate } from './lib/hydro';
 import type { Feature, LineString } from 'geojson';
 import { fns } from './lib/firebase';
 import { parseTrackFile } from './lib/geoparse';
-import { resample, processElevations } from './lib/geo';
+import { lengthKm, resample, processElevations } from './lib/geo';
 import type { ElevationProfile, LonLat, RouteData, TrackImport } from './types';
 
 interface AppState {
@@ -23,6 +25,15 @@ interface AppState {
   chartOpen: boolean;
   sidebarOpen: boolean;
   picking: 'putIn' | 'takeOut' | null;
+  candidates: [Candidate[], Candidate[]] | null;
+  choice: Choice | null;
+  focusPoint: 0 | 1;
+  routing: string | null;
+  routingError: string | null;
+  comparison: RouteData | null;
+  setPoints: (a: LonLat | null, b: LonLat | null) => void;
+  findRivers: () => Promise<void>;
+  calculateRoute: () => Promise<void>;
 
   setExpeditionName: (n: string) => void;
   setHoverKm: (v: number | null) => void;
@@ -42,7 +53,12 @@ interface AppState {
   clearAll: () => void;
 }
 
+const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: null, routingError: null };
+let request = 0;
+
 export const useStore = create<AppState>((set, get) => ({
+  ...idle,
+  comparison: null,
   expeditionName: 'Nova expedição',
   route: null,
   otherLines: [],
@@ -69,14 +85,55 @@ export const useStore = create<AppState>((set, get) => ({
   setChartOpen: (v) => set({ chartOpen: v }),
   setSidebarOpen: (v) => set({ sidebarOpen: v }),
   setRoute: (r) => set({ route: r, profile: null, selection: null }),
-  setPutIn: (v) => set({ putIn: v }),
-  setTakeOut: (v) => set({ takeOut: v }),
+  setPutIn: (v) => get().setPoints(v, get().takeOut),
+  setTakeOut: (v) => get().setPoints(get().putIn, v),
+  setPoints: (putIn, takeOut) => {
+    request++;
+    set({ ...idle, putIn, takeOut, picking: null });
+  },
+  findRivers: async () => {
+    const { putIn, takeOut } = get();
+    if (!putIn || !takeOut) return;
+    const id = ++request;
+    set({ ...idle, routing: 'Buscando rios…', picking: null });
+    try {
+      const [a, b] = await Promise.all([hydro('snap', putIn), hydro('snap', takeOut)]);
+      if (id !== request) return;
+      if (!a.length || !b.length) throw new Error(`Sem rio a 300 m do ${!a.length ? 'embarque' : 'desembarque'}. Aproxime o ponto do eixo do rio.`);
+      set({ candidates: [a, b], choice: [a[0], b[0]], routing: null });
+    } catch (e) {
+      if (id === request) set({ routing: null, routingError: (e as Error).message });
+    }
+  },
+  calculateRoute: async () => {
+    const { choice, route, comparison } = get();
+    if (!choice) return;
+    const id = ++request;
+    set({ routing: 'Seguindo o rio…', routingError: null });
+    try {
+      const { coords, info } = await hydro('trace', choice);
+      if (id !== request) return;
+      const line = lineString(coords, { bho6: info });
+      const original = route?.source === 'imported' ? route : comparison;
+      const name = [...new Set([choice[0].name, choice[1].name])].join(' → ');
+      set({ ...idle, route: { line, name, source: 'bho6', lengthKm: lengthKm(line) },
+        comparison: original, otherLines: original ? [original.line] : [],
+        putIn: choice[0].point, takeOut: choice[1].point,
+        hoverKm: null, selection: null, profile: null, profileLoading: false,
+        profileError: null, chartOpen: true, picking: null });
+      void get().fetchProfile();
+    } catch (e) {
+      if (id === request) set({ routing: null, routingError: (e as Error).message });
+    }
+  },
   setProfile: (p) => set({ profile: p }),
 
   importTrack: (name, text) => get().loadImport(parseTrackFile(name, text)),
 
   loadImport: (imp) => {
+    request++;
     set({
+      ...idle, comparison: null,
       route: imp.route,
       picking: null,
       hoverKm: null,
@@ -120,13 +177,17 @@ export const useStore = create<AppState>((set, get) => ({
       if (get().route !== route) return;
       set({
         profileLoading: false,
-        profileError: e instanceof Error ? e.message : String(e),
+        profileError: e instanceof Error && 'code' in e && e.code === 'functions/unauthenticated'
+          ? 'Entre com o Google para consultar a elevação.'
+          : 'Não foi possível obter a elevação. Verifique a conexão e tente novamente.',
       });
     }
   },
 
-  clearAll: () =>
+  clearAll: () => {
+    request++;
     set({
+      ...idle, comparison: null,
       picking: null,
       hoverKm: null,
       profileLoading: false,
@@ -137,5 +198,6 @@ export const useStore = create<AppState>((set, get) => ({
       profile: null,
       selection: null,
       profileError: null,
-    }),
+    });
+  },
 }));

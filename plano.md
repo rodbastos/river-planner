@@ -1,6 +1,6 @@
 Eu acho que já temos evidências suficientes para começar a desenhar uma primeira versão do aplicativo. E a sua observação sobre os meandros é importante porque ajuda a definir qual base utilizar para cada finalidade.
 
-Minha recomendação seria começar com **BHO6 para a geometria do rio e Copernicus DEM para a altimetria**, mantendo o MERIT-Basins como uma fonte complementar de validação.
+Usamos a **BHO6** como base principal para o roteamento e a geometria dos rios e o **Copernicus DEM GLO-30** para a análise de elevação.
 
 Inclusive, o fato de a BHO6 ter produzido uma distância menor, mesmo apresentando uma geometria visualmente melhor, é interessante. Uma base derivada de uma grade de direção de fluxo pode introduzir pequenas irregularidades em zigue-zague que aumentam artificialmente o comprimento. Vale investigar isso comparando com seu traçado manual.
 

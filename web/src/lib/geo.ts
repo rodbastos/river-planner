@@ -1,13 +1,42 @@
 import length from '@turf/length';
 import distance from '@turf/distance';
-import along from '@turf/along';
 import lineSliceAlong from '@turf/line-slice-along';
-import { point } from '@turf/helpers';
+import { lineString, point } from '@turf/helpers';
+import { Geodesic } from 'geographiclib-geodesic';
 import type { Feature, LineString } from 'geojson';
 import type { ElevationProfile, LonLat, RouteMetrics } from '../types';
 
-export const lengthKm = (line: Feature<LineString>) =>
-  length(line, { units: 'kilometers' });
+const ellipsoid = new Geodesic.Geodesic(6378137, 1 / 298.257222101);
+const distances = new WeakMap<Feature<LineString>, number[]>();
+
+// Reuse the cumulative length for chart samples, map markers and mouse hover.
+function chainage(line: Feature<LineString>) {
+  let km = distances.get(line);
+  if (!km) {
+    km = [0];
+    const coords = line.geometry.coordinates;
+    for (let i = 1; i < coords.length; i++) {
+      const a = coords[i-1] as LonLat, b = coords[i] as LonLat;
+      const step = line.properties?.bho6
+        ? ellipsoid.Inverse(a[1], a[0], b[1], b[0]).s12! / 1000
+        : straightKm(a, b);
+      km.push(km[i-1] + step);
+    }
+    distances.set(line, km);
+  }
+  return km;
+}
+
+export function lengthKm(line: Feature<LineString>) {
+  const km = chainage(line);
+  return km[km.length - 1];
+}
+
+export function hoverDistance(line: Feature<LineString>, index: number, pos: LonLat) {
+  const km = chainage(line);
+  const [x, y] = line.geometry.coordinates[index];
+  return km[index] + ellipsoid.Inverse(y, x, pos[1], pos[0]).s12! / 1000;
+}
 
 export const straightKm = (a: LonLat, b: LonLat) =>
   distance(point(a), point(b), { units: 'kilometers' });
@@ -20,10 +49,9 @@ export function resample(line: Feature<LineString>, stepKm = 0.25): {
   const total = lengthKm(line);
   const distKm: number[] = [];
   const coords: LonLat[] = [];
-  for (let d = 0; d <= total; d += stepKm) {
-    const p = along(line, d, { units: 'kilometers' });
+  for (let d = 0; d < total; d += stepKm) {
     distKm.push(d);
-    coords.push(p.geometry.coordinates as LonLat);
+    coords.push(pointAtKm(line, d));
   }
   // ensure exact endpoint
   const end = line.geometry.coordinates[line.geometry.coordinates.length - 1] as LonLat;
@@ -35,7 +63,16 @@ export function resample(line: Feature<LineString>, stepKm = 0.25): {
 }
 
 export function pointAtKm(line: Feature<LineString>, km: number): LonLat {
-  return along(line, km, { units: 'kilometers' }).geometry.coordinates as LonLat;
+  const d = chainage(line), c = line.geometry.coordinates;
+  let lo = 0, hi = d.length - 1;
+  if (km <= 0) return c[0] as LonLat;
+  if (km >= d[hi]) return c[hi] as LonLat;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (d[mid] <= km) lo = mid; else hi = mid;
+  }
+  const t = (km - d[lo]) / (d[hi] - d[lo]);
+  return [c[lo][0] + t * (c[hi][0] - c[lo][0]), c[lo][1] + t * (c[hi][1] - c[lo][1])];
 }
 
 export function sliceKm(
@@ -43,6 +80,11 @@ export function sliceKm(
   startKm: number,
   stopKm: number
 ): Feature<LineString> {
+  if (line.properties?.bho6) {
+    const km = chainage(line);
+    const middle = line.geometry.coordinates.filter((_, i) => km[i] > startKm && km[i] < stopKm);
+    return lineString([pointAtKm(line, startKm), ...middle, pointAtKm(line, stopKm)], line.properties);
+  }
   return lineSliceAlong(line, startKm, stopKm, { units: 'kilometers' });
 }
 
@@ -71,8 +113,8 @@ export function processElevations(raw: (number | null)[]): number[] {
     for (let j = a; j <= b; j++) s += filled[j];
     return s / (b - a + 1);
   });
-  const mono: number[] = sm.map((v, i) => (i === 0 ? v : Math.min(v, mono[i - 1])));
-  return mono;
+  for (let i = 1; i < sm.length; i++) sm[i] = Math.min(sm[i], sm[i - 1]);
+  return sm;
 }
 
 export function slopeSeries(profile: ElevationProfile, windowKm: number): number[] {
@@ -98,7 +140,7 @@ export function metricsFor(
 ): RouteMetrics {
   const seg = sliceKm(line, startKm, endKm);
   const coords = seg.geometry.coordinates;
-  const lenKm = lengthKm(seg);
+  const lenKm = line.properties?.bho6 ? endKm - startKm : length(seg, { units: 'kilometers' });
   const sKm = straightKm(coords[0] as LonLat, coords[coords.length - 1] as LonLat);
   const drop = elevStart != null && elevEnd != null ? elevStart - elevEnd : NaN;
   return {
