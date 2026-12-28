@@ -5,7 +5,10 @@ import type { GeoPhoto, LonLat } from '../types';
 const KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
 export const gmapsEnabled = !!KEY;
 const API = 'https://places.googleapis.com/v1';
-const MAX_PHOTOS_PER_PLACE = 3;
+// 1 foto por lugar, até 3 por ponto de interesse — cada foto renderizada
+// cobra um media call (free tier 1.000/mês, pausamos em 950).
+const MAX_PHOTOS_PER_PLACE = 1;
+const MAX_PHOTOS_PER_SEARCH = 3;
 
 interface PlacePhoto {
   name: string;
@@ -68,5 +71,5 @@ export async function searchPlacesPhotos(center: LonLat, radiusM: number): Promi
       artist: ph.authorAttributions?.[0]?.displayName,
       license: '© Google Maps',
     }));
-  }).sort((a, b) => a.dist - b.dist);
+  }).sort((a, b) => a.dist - b.dist).slice(0, MAX_PHOTOS_PER_SEARCH);
 }

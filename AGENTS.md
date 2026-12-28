@@ -110,8 +110,8 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   (`generator=geosearch`, ns 6, `iiprop=url|mime|extmetadata`, `origin=*` para CORS; raio máx. 10 km)
   e `lib/gmaps.ts/searchPlacesPhotos` busca fotos de lugares no Places API (New):
   `places:searchNearby` (POST com `X-Goog-FieldMask`, raio fixo de 250 m,
-  `rankPreference DISTANCE`) + até 3 fotos
-  por lugar servidas por `/{photo}/media?maxWidthPx=` direto no `<img>` (o endpoint redireciona à
+  `rankPreference DISTANCE`) + 1 foto por lugar (máx. 3 por ponto)
+  servidas por `/{photo}/media?maxWidthPx=` direto no `<img>` (o endpoint redireciona à
   imagem; cada load é um media call tarifado). Exige `VITE_GOOGLE_MAPS_API_KEY` com Places (New)
   ativada e billing — sem a chave só o Commons aparece. Itens são `GeoPhoto` (`source`/`id`
   string: `commons:<pageid>` ou `g:<photo-name>`). Centros de busca: put-in (`wpid 'putin'`),
