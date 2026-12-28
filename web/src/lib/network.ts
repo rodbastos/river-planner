@@ -179,6 +179,17 @@ export async function trace([start, end]: Choice) {
   for (const part of down) append(part, false);
   const turn = total;
   for (const part of up.reverse()) append({ ...part, line: part.line.reverse() }, true);
+  // The reach just below a confluence often inherits the tributary's name in the
+  // BHO6 (e.g. a few metres of "Córrego X" in the middle of "Rio Y"). Fold these
+  // stubs into the surrounding stretch.
+  for (let i = 1; i < rivers.length - 1;) {
+    const prev = rivers[i - 1], river = rivers[i], next = rivers[i + 1];
+    if (river.km < 0.1 && prev.name === next.name &&
+        river.upstream === prev.upstream && river.upstream === next.upstream) {
+      prev.km += river.km + next.km;
+      rivers.splice(i, 2);
+    } else i++;
+  }
   if (!rivers.length) throw new Error('Os dois pontos coincidem.');
   const info: HydroInfo = { reaches: down.length + up.length, rivers, areas: [start.area, end.area] };
   if (total > turn) info.upstreamFromKm = turn;
