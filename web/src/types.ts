@@ -13,20 +13,28 @@ export interface RouteData {
   source: 'imported' | 'bho6' | 'edited';
 }
 
+/** DEM provider that produces an elevation profile. */
+export type ElevationSource = 'COPERNICUS_GLO30' | 'ALOS_AW3D30';
+
 export interface ElevationProfile {
   /** Legacy profiles were sampled every 250 m. */
   sampleStepM?: number;
+  /** Provider that produced this profile; absent = legacy Copernicus. */
+  elevationSource?: ElevationSource;
+  /** Provider dataset version reported by the backend. */
+  elevationSourceVersion?: string;
   /** Distance at which a downstream route turns upstream (zero for all-upstream). */
   upstreamFromKm?: number;
   /** Distance along the route in km, aligned with `coords`. */
   distKm: number[];
   /** Sampled coordinates along the route. */
   coords: LonLat[];
-  /** Conditioned centerline DEM samples (bilinear, WBM-aware), retained raw. */
+  /** Conditioned centerline DEM samples (bilinear, mask-aware), retained raw. */
   raw: (number | null)[];
   /** Nearest native DEM cell per station, unsmoothed. */
   native?: (number | null)[];
-  /** Copernicus Water Body Mask class per station: 0 none, 1 ocean, 2 lake, 3 river. */
+  /** Provider surface mask per station: Copernicus WBM class (0 none,
+   * 1 ocean, 2 lake, 3 river) or the raw ALOS MSK byte. */
   waterMask?: (number | null)[];
   /** Native cells collected around break candidates, keyed by right index. */
   breakCells?: Record<number, [BreakSide | null, BreakSide | null]>;
@@ -38,6 +46,7 @@ export interface ElevationProfile {
 
 export interface BreakSide {
   elev: number[] | null;
+  /** Provider mask value per cell (Copernicus WBM class or ALOS MSK byte). */
   wbm: number[] | null;
 }
 
@@ -54,7 +63,30 @@ export interface Waypoint {
 
 export const WAYPOINT_DEFAULT_COLOR = '#f59e0b';
 
-export type ChartMode = 'elevation' | 'slope' | 'telemetry';
+export type ChartMode = 'elevation' | 'slope' | 'telemetry' | 'images';
+
+/** Foto georreferenciada do Wikimedia Commons próxima a um marcador. */
+export interface CommonsImage {
+  pageId: number;
+  /** Título limpo (sem "File:" nem extensão). */
+  name: string;
+  /** Miniatura (~480 px) servida pelo upload.wikimedia.org. */
+  thumb: string;
+  /** Imagem original. */
+  url: string;
+  /** Página de descrição no Commons (atribuição/licença). */
+  page: string;
+  /** Coordenada registrada no arquivo. */
+  point: LonLat;
+  /** Marcador mais próximo da foto (atribuído na busca). */
+  wpid?: string;
+  /** Distância ao marcador mais próximo, em metros. */
+  dist: number;
+  /** Data de captura (EXIF) ou de upload, 'YYYY-MM-DD'. */
+  date?: string;
+  artist?: string;
+  license?: string;
+}
 
 /** Estação telemétrica da ANA (inventário Hidro) próxima à rota. */
 export interface TelemetryStation {

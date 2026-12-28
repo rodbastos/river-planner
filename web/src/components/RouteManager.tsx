@@ -91,7 +91,8 @@ export default function RouteManager({ children }: { children: ReactNode }) {
       source: routeSource === 'bho6' || routeSource === 'edited' ? routeSource : 'imported',
     };
     useStore.setState({ route, putIn, takeOut, profile, chartOpen: true,
-      waypoints: item.waypoints ?? [] });
+      waypoints: item.waypoints ?? [],
+      ...(profile ? { elevationSource: profile.elevationSource ?? 'COPERNICUS_GLO30' } : {}) });
     setSaved({ id: item.id, ownerId: item.ownerId, name: item.name, route, putIn, takeOut,
       waypoints: item.waypoints ?? [], sampleStepM: profile?.sampleStepM ?? 250 });
     if (profile && (profile.sampleStepM !== SAMPLE_STEP_M || profile.algoVersion !== PROFILE_ALGO_VERSION)) {

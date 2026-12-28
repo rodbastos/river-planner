@@ -1,0 +1,112 @@
+import { useEffect, useState } from 'react';
+import { ChevronDown, ExternalLink, LocateFixed, MapPinPlus, RefreshCw, X } from 'lucide-react';
+import { useStore } from '../store';
+import { thumbAt } from '../lib/commons';
+import { WAYPOINT_DEFAULT_COLOR, type CommonsImage } from '../types';
+
+const RADII = [[500, '500 m'], [1000, '1 km'], [2000, '2 km'], [5000, '5 km'], [10000, '10 km']] as const;
+const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+const distLabel = (m: number) => m >= 950 ? `${fmt(m / 1000)} km` : `${Math.round(m)} m`;
+const fmtDate = (iso: string) => iso.length === 4 ? iso
+  : `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+
+export default function ImagesPanel() {
+  const waypoints = useStore(s => s.waypoints);
+  const putIn = useStore(s => s.putIn);
+  const takeOut = useStore(s => s.takeOut);
+  const images = useStore(s => s.images);
+  const loading = useStore(s => s.imagesLoading);
+  const error = useStore(s => s.imagesError);
+  const radius = useStore(s => s.imageRadius);
+  const filter = useStore(s => s.imageWaypointId);
+  const [sel, setSel] = useState<CommonsImage | null>(null);
+  const st = useStore.getState;
+
+  useEffect(() => {
+    if (!sel) return;
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setSel(null); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [sel]);
+
+  const markers = new Map<string, { label: string; color: string }>();
+  // Mesmas cores dos pontos no mapa.
+  if (putIn) markers.set('putin', { label: 'Put-in', color: '#52e2c0' });
+  waypoints.forEach((w, i) => markers.set(w.id,
+    { label: w.note || `Marcador ${i + 1}`, color: w.color ?? WAYPOINT_DEFAULT_COLOR }));
+  if (takeOut) markers.set('takeout', { label: 'Take-out', color: '#ffbc71' });
+  const photos = (images ?? []).filter(p => !filter || p.wpid === filter);
+  const selMarker = sel?.wpid ? markers.get(sel.wpid) : undefined;
+
+  return <>
+    <div className="chart-tools">
+      <select aria-label="Ponto" value={filter ?? ''}
+        onChange={e => st().setImageWaypoint(e.target.value || null)}>
+        <option value="">Todos os pontos</option>
+        {putIn && <option value="putin">Put-in</option>}
+        {waypoints.map((w, i) =>
+          <option key={w.id} value={w.id}>{w.note || `Marcador ${i + 1}`}</option>)}
+        {takeOut && <option value="takeout">Take-out</option>}
+      </select>
+      <select aria-label="Raio de busca" value={radius}
+        onChange={e => st().setImageRadius(Number(e.target.value))}>
+        {RADII.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+      <button className="icon" title="Buscar novamente" disabled={loading}
+        onClick={() => st().fetchImages(true)}><RefreshCw /></button>
+      <span>{loading ? 'Buscando no Wikimedia Commons…'
+        : error ?? (images ? `${photos.length} ${photos.length === 1 ? 'foto' : 'fotos'} · Wikimedia Commons` : '')}</span>
+      <button className="icon ml-auto" title="Recolher"
+        onClick={() => st().setChartOpen(false)}><ChevronDown /></button>
+    </div>
+    <div className="images">
+      {!!photos.length && <div className="img-grid">
+        {photos.map(p => {
+          const m = p.wpid ? markers.get(p.wpid) : undefined;
+          return <div key={p.pageId} className="img-card">
+            <button className="img-open" title={`${p.name} · ${m?.label ?? ''}`}
+              onClick={() => setSel(p)}>
+              <img src={p.thumb} alt={p.name} loading="lazy" />
+              <span>{p.name}</span>
+              {p.date && <em className="img-date">{fmtDate(p.date)}</em>}
+            </button>
+            {m && <i className="img-badge" style={{ background: m.color }}>{m.label}</i>}
+            <button className="img-hide" title="Ocultar esta foto"
+              onClick={() => st().hideImage(p.pageId)}><X /></button>
+          </div>;
+        })}
+      </div>}
+      {images && !photos.length && !loading && <p>
+        Nenhuma foto georreferenciada num raio de {distLabel(radius)} dos pontos.
+        Tente ampliar o raio.
+      </p>}
+    </div>
+    {sel && <div className="lightbox" onClick={() => setSel(null)}>
+      <figure onClick={e => e.stopPropagation()}>
+        <img src={thumbAt(sel.thumb, 1280)} alt={sel.name} />
+        <figcaption>
+          <b>{sel.name}</b>
+          <span>{[selMarker && `${distLabel(sel.dist)} de ${selMarker.label}`,
+            sel.date && `Foto: ${fmtDate(sel.date)}`, sel.artist, sel.license]
+            .filter(Boolean).join(' · ')}</span>
+          <div className="lb-actions">
+            <button className="btn" title="Criar marcador na posição da foto"
+              onClick={() => {
+                st().addWaypoint(sel.point, {
+                  note: sel.name.slice(0, 80),
+                  obs: [sel.date && `Foto: ${fmtDate(sel.date)}`, sel.artist, sel.license]
+                    .filter(Boolean).join(' · ') + `\n${sel.page}`,
+                });
+                setSel(null);
+              }}><MapPinPlus />Ponto</button>
+            <button className="btn" onClick={() => { st().flyTo(sel.point); setSel(null); }}>
+              <LocateFixed />Ver no mapa</button>
+            <a className="btn" href={sel.page} target="_blank" rel="noopener noreferrer">
+              <ExternalLink />Wikimedia Commons</a>
+            <button className="icon" title="Fechar" onClick={() => setSel(null)}><X /></button>
+          </div>
+        </figcaption>
+      </figure>
+    </div>}
+  </>;
+}

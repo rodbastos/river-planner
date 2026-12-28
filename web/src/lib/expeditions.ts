@@ -39,6 +39,9 @@ export async function saveExpedition(
   const { route, profile, ...fields } = data;
   const payload = {
     ...fields,
+    // O Firestore rejeita `undefined` — remove chaves opcionais ausentes.
+    waypoints: fields.waypoints.map(w =>
+      Object.fromEntries(Object.entries(w).filter(([, v]) => v !== undefined)) as Waypoint),
     routeJson: JSON.stringify(route),
     profileJson: profile ? JSON.stringify(profile) : null,
     updatedAt: serverTimestamp(),

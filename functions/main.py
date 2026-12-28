@@ -1,7 +1,8 @@
 """River Planner — Firebase Cloud Functions (Python).
 
 Endpoints:
-  sample_elevation    — callable; samples Copernicus DEM GLO-30 along a route.
+  sample_elevation    — callable; samples a DEM provider along a route
+                        (Copernicus GLO-30 or ALOS AW3D30).
   telemetry_stations  — callable; estações telemétricas da ANA próximas à rota.
   telemetry_series    — callable; série adotada (cota/vazão/chuva) das estações.
 """
@@ -34,6 +35,14 @@ def _require_auth(req: https_fn.CallableRequest) -> None:
 @https_fn.on_call(timeout_sec=300, memory=512)
 def sample_elevation(req: https_fn.CallableRequest) -> dict:
     _require_auth(req)
+
+    source = (req.data or {}).get("source", "COPERNICUS_GLO30")
+    provider = dem.PROVIDERS.get(source) if isinstance(source, str) else None
+    if provider is None:
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+            message=f"Unknown elevation source: {source!r}",
+        )
 
     coords = (req.data or {}).get("coords")
     if not isinstance(coords, list) or not coords:
@@ -84,16 +93,18 @@ def sample_elevation(req: https_fn.CallableRequest) -> dict:
                     code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
                     message="Pixel path too long.",
                 )
-            paths.append(dem.path_cells(path))
-        return {"pixels": paths}
+            paths.append(dem.path_cells(path, provider))
+        return {"pixels": paths, "sourceId": provider.id}
 
-    samples = dem.sample_points(points)
+    samples = dem.sample_points(points, provider)
     return {
         "elevations": [p["elev"] for p in samples],
         "native": [p["native"] for p in samples],
         "waterMask": [p["wbm"] for p in samples],
-        "tiles": dem.tiles_for_points(points),
-        "source": "Copernicus DEM GLO-30",
+        "tiles": dem.tiles_for_points(points, provider),
+        "source": provider.label,
+        "sourceId": provider.id,
+        "version": provider.version,
     }
 
 

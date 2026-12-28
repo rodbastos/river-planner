@@ -70,7 +70,7 @@ export function parseTrackFile(name: string, text: string): TrackImport {
     .map((p) => ({
       point: p.geometry.coordinates.slice(0, 2) as LonLat,
       note: String(p.properties?.name ?? ''),
-      obs: p.properties?.description ? String(p.properties.description) : undefined,
+      ...(p.properties?.description ? { obs: String(p.properties.description) } : {}),
     }));
 
   return { route, putIn, takeOut, otherLines: sorted.slice(1), waypoints };

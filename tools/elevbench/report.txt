@@ -1,0 +1,135 @@
+Rota: 80.34 km · Rio Grande
+2679 estações a cada 30 m
+
+Amostrando COPERNICUS_GLO30…
+
+Amostrando ALOS_AW3D30…
+
+===== A (-44.16099, -21.8882) — queda real ~5 m · km 0.213 =====
+
+  [COPERNICUS_GLO30] estação 6 (km 0.180, 23 m do ponto)
+    bruta 1057.65 · nativa 1057.25 · tratada 1059.12
+    ruptura idx 4 (km 0.105): rejected · desnível entre medianas 0.55 m · pixel gap — m · mediana < 3 m
+    ruptura idx 7 (km 0.195): rejected · desnível entre medianas 4.02 m · pixel gap — m · adjacentes fora do patamar
+    ruptura idx 8 (km 0.225): rejected · desnível entre medianas 4.35 m · pixel gap 0.68 m · vão < 2 m
+    janela | desnível (m) | declividade (m/km)
+     100 m |    0.00 | 0.00
+     200 m |    0.00 | 0.00
+     300 m |    0.00 | 0.00
+     500 m |    0.00 | 0.00
+    1000 m |    0.00 | 0.00
+    2000 m |    0.00 | 0.00
+
+  [ALOS_AW3D30] estação 6 (km 0.180, 23 m do ponto)
+    bruta 1059.55 · nativa 1061.00 · tratada 1059.29
+    ruptura idx 6 (km 0.165): rejected · desnível entre medianas 4.29 m · pixel gap — m · queda difusa
+    ruptura idx 7 (km 0.195): confirmed · desnível entre medianas 4.79 m · pixel gap 4.00 m · confirmada
+    ruptura idx 8 (km 0.225): rejected · desnível entre medianas 4.24 m · pixel gap — m · adjacentes fora do patamar
+    ruptura idx 10 (km 0.285): rejected · desnível entre medianas -1.04 m · pixel gap — m · mediana < 3 m
+    janela | desnível (m) | declividade (m/km)
+     100 m |    4.33 | 43.27
+     200 m |    4.79 | 23.93
+     300 m |    4.79 | 15.95
+     500 m |    4.79 | 9.57
+    1000 m |    4.79 | 4.79
+    2000 m |    4.79 | 2.39
+
+===== B (-44.13442, -21.86958) — falso positivo conhecido · km 12.972 =====
+
+  [COPERNICUS_GLO30] estação 433 (km 12.990, 12 m do ponto)
+    bruta 1052.17 · nativa 1054.04 · tratada 1050.09
+    ruptura idx 429 (km 12.855): rejected · desnível entre medianas 1.30 m · pixel gap — m · mediana < 3 m
+    ruptura idx 430 (km 12.885): rejected · desnível entre medianas 1.55 m · pixel gap — m · mediana < 3 m
+    ruptura idx 431 (km 12.915): rejected · desnível entre medianas 1.18 m · pixel gap — m · mediana < 3 m
+    ruptura idx 434 (km 13.005): rejected · desnível entre medianas 3.46 m · pixel gap — m · queda difusa
+    ruptura idx 435 (km 13.035): rejected · desnível entre medianas 3.46 m · pixel gap — m · queda difusa
+    ruptura idx 436 (km 13.065): rejected · desnível entre medianas 2.76 m · pixel gap — m · mediana < 3 m
+    ruptura idx 437 (km 13.095): rejected · desnível entre medianas 1.78 m · pixel gap — m · mediana < 3 m
+    ruptura idx 438 (km 13.125): rejected · desnível entre medianas 0.35 m · pixel gap — m · mediana < 3 m
+    janela | desnível (m) | declividade (m/km)
+     100 m |    0.00 | 0.00
+     200 m |    0.00 | 0.00
+     300 m |    0.00 | 0.00
+     500 m |    0.00 | 0.00
+    1000 m |    0.00 | 0.00
+    2000 m |    4.59 | 2.29
+
+  [ALOS_AW3D30] estação 433 (km 12.990, 12 m do ponto)
+    bruta 1053.28 · nativa 1052.00 · tratada 1051.19
+    ruptura idx 430 (km 12.885): rejected · desnível entre medianas 0.08 m · pixel gap — m · mediana < 3 m
+    ruptura idx 431 (km 12.915): rejected · desnível entre medianas -0.06 m · pixel gap — m · mediana < 3 m
+    ruptura idx 434 (km 13.005): rejected · desnível entre medianas 1.19 m · pixel gap — m · mediana < 3 m
+    ruptura idx 436 (km 13.065): rejected · desnível entre medianas 1.74 m · pixel gap — m · mediana < 3 m
+    ruptura idx 437 (km 13.095): rejected · desnível entre medianas 2.18 m · pixel gap — m · mediana < 3 m
+    ruptura idx 438 (km 13.125): rejected · desnível entre medianas 1.95 m · pixel gap — m · mediana < 3 m
+    janela | desnível (m) | declividade (m/km)
+     100 m |    0.00 | 0.00
+     200 m |    0.00 | 0.00
+     300 m |    0.00 | 0.00
+     500 m |    0.00 | 0.00
+    1000 m |    0.90 | 0.90
+    2000 m |    0.90 | 0.45
+
+===== C (-44.10645, -21.61409) — queda 3–4 m + 1 m a 50 m · km 79.792 =====
+
+  [COPERNICUS_GLO30] estação 2659 (km 79.770, 38 m do ponto)
+    bruta 1003.50 · nativa 1003.50 · tratada 1004.00
+    ruptura idx 2656 (km 79.665): rejected · desnível entre medianas -4.06 m · pixel gap — m · mediana < 3 m
+    ruptura idx 2657 (km 79.695): rejected · desnível entre medianas 2.59 m · pixel gap — m · mediana < 3 m
+    ruptura idx 2659 (km 79.755): rejected · desnível entre medianas 6.59 m · pixel gap — m · adjacentes fora do patamar
+    ruptura idx 2662 (km 79.845): rejected · desnível entre medianas 8.94 m · pixel gap -8.73 m · vão < 2 m
+    ruptura idx 2664 (km 79.905): rejected · desnível entre medianas 3.29 m · pixel gap — m · patamar sem suporte
+    janela | desnível (m) | declividade (m/km)
+     100 m |    0.00 | 0.00
+     200 m |    0.00 | 0.00
+     300 m |    0.00 | 0.00
+     500 m |    0.00 | 0.00
+    1000 m |    0.00 | 0.00
+    2000 m |    2.00 | 1.00
+
+  [ALOS_AW3D30] estação 2659 (km 79.770, 38 m do ponto)
+    bruta 1015.60 · nativa 1017.00 · tratada 1015.18
+    ruptura idx 2656 (km 79.665): rejected · desnível entre medianas 0.79 m · pixel gap — m · mediana < 3 m
+    ruptura idx 2657 (km 79.695): rejected · desnível entre medianas 1.66 m · pixel gap — m · mediana < 3 m
+    ruptura idx 2658 (km 79.725): rejected · desnível entre medianas 3.72 m · pixel gap — m · queda difusa
+    ruptura idx 2659 (km 79.755): rejected · desnível entre medianas 5.01 m · pixel gap -7.00 m · vão < 2 m
+    ruptura idx 2660 (km 79.785): rejected · desnível entre medianas 6.36 m · pixel gap — m · queda difusa
+    ruptura idx 2662 (km 79.845): rejected · desnível entre medianas 7.19 m · pixel gap — m · queda difusa
+    ruptura idx 2663 (km 79.875): rejected · desnível entre medianas 8.33 m · pixel gap -3.00 m · vão < 2 m
+    janela | desnível (m) | declividade (m/km)
+     100 m |    0.42 | 4.17
+     200 m |    0.63 | 3.13
+     300 m |    0.63 | 2.08
+     500 m |    0.63 | 1.25
+    1000 m |    0.63 | 0.63
+    2000 m |    0.63 | 0.31
+
+===== D (-44.1276, -21.87144) — trecho plano, falso positivo · km 13.730 =====
+
+  [COPERNICUS_GLO30] estação 458 (km 13.740, 34 m do ponto)
+    bruta 1046.00 · nativa 1046.00 · tratada 1050.09
+    ruptura idx 458 (km 13.725): rejected · desnível entre medianas 2.80 m · pixel gap — m · mediana < 3 m
+    ruptura idx 463 (km 13.875): rejected · desnível entre medianas 0.39 m · pixel gap — m · mediana < 3 m
+    janela | desnível (m) | declividade (m/km)
+     100 m |    0.00 | 0.00
+     200 m |    0.00 | 0.00
+     300 m |    0.00 | 0.00
+     500 m |    4.59 | 9.17
+    1000 m |    4.59 | 4.59
+    2000 m |    5.09 | 2.54
+
+  [ALOS_AW3D30] estação 458 (km 13.740, 34 m do ponto)
+    bruta 1052.18 · nativa 1052.00 · tratada 1051.19
+    ruptura idx 454 (km 13.605): rejected · desnível entre medianas -0.65 m · pixel gap — m · mediana < 3 m
+    ruptura idx 457 (km 13.695): rejected · desnível entre medianas -0.49 m · pixel gap — m · mediana < 3 m
+    ruptura idx 458 (km 13.725): rejected · desnível entre medianas -1.43 m · pixel gap — m · mediana < 3 m
+    ruptura idx 463 (km 13.875): rejected · desnível entre medianas -0.98 m · pixel gap — m · mediana < 3 m
+    janela | desnível (m) | declividade (m/km)
+     100 m |    0.00 | 0.00
+     200 m |    0.00 | 0.00
+     300 m |    0.00 | 0.00
+     500 m |    0.00 | 0.00
+    1000 m |    0.00 | 0.00
+    2000 m |    0.00 | 0.00
+
+Relatório salvo em C:\Users\rodri\river-planner\tools\elevbench\report.json

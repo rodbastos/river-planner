@@ -5,11 +5,11 @@ import { ChartNoAxesCombined, Check, ChevronDown, Crosshair, Flag, LocateFixed, 
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { point as tpoint } from '@turf/helpers';
 import type { Feature, LineString } from 'geojson';
-import { elevAtKm, elevationGaps, hoverDistance, metricsFor } from '../lib/geo';
+import { elevAtKm, elevationGaps, elevationSourceLabel, ELEVATION_SOURCES, hoverDistance, metricsFor } from '../lib/geo';
 import RouteWarning from './RouteWarning';
 import RouteManager from './RouteManager';
 import type { Choice, HydroInfo } from '../lib/hydro';
-import { WAYPOINT_DEFAULT_COLOR, type LonLat } from '../types';
+import { WAYPOINT_DEFAULT_COLOR, type ElevationSource, type LonLat } from '../types';
 
 function fmt(v: number | null | undefined, digits = 1, suffix = ''): string {
   if (v == null || Number.isNaN(v)) return '—';
@@ -42,6 +42,7 @@ export default function SidePanel() {
   const profile = useStore((s) => s.profile);
   const profileLoading = useStore((s) => s.profileLoading);
   const profileError = useStore((s) => s.profileError);
+  const elevationSource = useStore((s) => s.elevationSource);
   const selection = useStore((s) => s.selection);
   const picking = useStore(s => s.picking);
   const candidates = useStore(s => s.candidates);
@@ -99,10 +100,17 @@ export default function SidePanel() {
           {turn != null && <p>O tracejado laranja indica subida. No gráfico, a declividade negativa indica subida.</p>}
           {comparison && <p>Importado (tracejado): {fmt(comparison.lengthKm, 2)} km · diferença de {fmt(route!.lengthKm - comparison.lengthKm, 2)} km</p>}
         </>}
-        {profileLoading && <p role="status">Extraindo perfil do Copernicus DEM…</p>}
+        <label className="elev-source">Fonte de elevação
+          <select value={elevationSource}
+            onChange={e => st().setElevationSource(e.target.value as ElevationSource)}>
+            {(Object.keys(ELEVATION_SOURCES) as ElevationSource[]).map(id =>
+              <option key={id} value={id}>{ELEVATION_SOURCES[id].label}</option>)}
+          </select>
+        </label>
+        {profileLoading && <p role="status">Extraindo perfil do {ELEVATION_SOURCES[elevationSource].label}…</p>}
         {profileError && <p role="alert">{profileError} <button className="underline" onClick={() => void st().fetchProfile()}>Tentar novamente</button></p>}
         {profile && <>
-          <p>Copernicus DEM GLO-30 · {profile.distKm.length} amostras · passo de {profile.sampleStepM ?? 250} m</p>
+          <p>{elevationSourceLabel(profile)} · {profile.distKm.length} amostras · passo de {profile.sampleStepM ?? 250} m</p>
           {(() => {
             const gaps = elevationGaps(profile);
             if (!gaps.missing) return null;

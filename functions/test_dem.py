@@ -6,7 +6,7 @@ from rasterio.io import MemoryFile
 from rasterio.transform import from_origin
 
 import dem
-from dem import _bilinear_sample, path_cells
+from dem import _bilinear_sample, path_cells, ALOS_AW3D30
 
 
 def tiny_tile(data, nodata=-9999):
@@ -80,3 +80,48 @@ class DemTest(unittest.TestCase):
             path = [(0.0005, 0.0005), (0.0005, 0.0025), (0.0015, 0.0025), (0.0005, 0.0015)]
             self.assertEqual(path_cells(path), {"elev": [20, 15, 10, 11], "wbm": [0, 3, 2, 3]})
             self.assertIsNone(path_cells([(0.0005, 0.0005)]))
+
+    def test_alos_msk_marks_invalid_and_filled_cells(self):
+        dem_mem, dem_tile = tiny_tile(np.arange(25).reshape(5, 5))
+        mask = np.zeros((5, 5), dtype="uint8")
+        msk_mem, msk_tile = tiny_wbm(mask)
+
+        def open_any(url):
+            return dem_tile if url == ALOS_AW3D30.dem_url(0, 0) else msk_tile
+
+        path = [(0.0005, 0.0005), (0.0045, 0.0045)]
+        with dem_mem, dem_tile, msk_mem, msk_tile, \
+                patch.object(dem, "_open_tile", side_effect=open_any):
+            # Raw MSK bytes are reported; plain valid cells read as class 0.
+            self.assertEqual(path_cells(path, ALOS_AW3D30),
+                             {"elev": [20, 16, 12, 8, 4], "wbm": [0, 0, 0, 0, 0]})
+            # A cloud/snow cell (MSK == 1) on the path invalidates the walk.
+            mask[2, 2] = 1
+            msk_tile.write(mask, 1)
+            self.assertIsNone(path_cells(path, ALOS_AW3D30))
+            # A void filled by another DEM (MSK >= 4) stays valid.
+            mask[2, 2] = 8
+            msk_tile.write(mask, 1)
+            self.assertEqual(path_cells(path, ALOS_AW3D30),
+                             {"elev": [20, 16, 12, 8, 4], "wbm": [0, 0, 8, 0, 0]})
+
+    def test_alos_bilinear_excludes_invalid_neighbour(self):
+        data = np.full((5, 5), 100.0)
+        data[2, 2] = 50
+        dem_mem, dem_tile = tiny_tile(data)
+        mask = np.zeros((5, 5), dtype="uint8")
+        mask[2, 2] = 1  # cloud/snow: the 50 m centre is unreliable
+        msk_mem, msk_tile = tiny_wbm(mask)
+        with dem_mem, dem_tile, msk_mem, msk_tile:
+            s = _bilinear_sample(dem_tile, 0.0024, 0.0027, msk_tile, ALOS_AW3D30)
+            self.assertEqual(s["wbm"], 1)
+            self.assertIsNone(s["native"])
+            self.assertAlmostEqual(s["elev"], 100)
+
+    def test_alos_tile_naming(self):
+        self.assertEqual(
+            ALOS_AW3D30.dem_url(-22, -45),
+            dem.ALOS_BASE + "/W045.00-W044.00/W045.00-S22.00-W044.00-S21.00-DSM.tiff")
+        self.assertEqual(
+            ALOS_AW3D30.mask_url(14, 129),
+            dem.ALOS_BASE + "/E129.00-E130.00/E129.00-N14.00-E130.00-N15.00-MSK.tiff")

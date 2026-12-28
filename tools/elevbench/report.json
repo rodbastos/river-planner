@@ -1,0 +1,874 @@
+{
+  "routeKm": 80.33824037649633,
+  "rivers": [
+    {
+      "name": "Rio Grande",
+      "km": 80.33824037649637,
+      "upstream": false
+    }
+  ],
+  "spots": [
+    {
+      "id": "A",
+      "lon": -44.16099,
+      "lat": -21.8882,
+      "note": "queda real ~5 m",
+      "km": 0.21251012775244113,
+      "vertex": 5,
+      "providers": {
+        "COPERNICUS_GLO30": {
+          "station": 6,
+          "distKm": 0.18,
+          "offsetM": 22.92479609582429,
+          "raw": 1057.6483094639548,
+          "native": 1057.25439453125,
+          "smooth": 1059.1249048221864,
+          "breaks": [
+            {
+              "index": 4,
+              "high": null,
+              "low": null,
+              "medianDrop": 0.545741449194793,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 7,
+              "high": null,
+              "low": null,
+              "medianDrop": 4.020604205442851,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "adjacentes fora do patamar",
+              "artefact": false
+            },
+            {
+              "index": 8,
+              "high": 1056.8544219676373,
+              "low": 1052.5,
+              "medianDrop": 4.354421967637336,
+              "artefact": false,
+              "pixelGap": 0.6756591796875,
+              "status": "rejected",
+              "reason": "vão < 2 m"
+            }
+          ],
+          "windows": [
+            {
+              "windowKm": 0.1,
+              "a": 0.13,
+              "b": 0.23,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.2,
+              "a": 0.07999999999999999,
+              "b": 0.28,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.3,
+              "a": 0.03,
+              "b": 0.32999999999999996,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.5,
+              "a": 0,
+              "b": 0.5,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 1,
+              "a": 0,
+              "b": 1,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 2,
+              "a": 0,
+              "b": 2,
+              "dropM": 0,
+              "slopeMKm": 0
+            }
+          ]
+        },
+        "ALOS_AW3D30": {
+          "station": 6,
+          "distKm": 0.18,
+          "offsetM": 22.92479609582429,
+          "raw": 1059.5520517219757,
+          "native": 1061,
+          "smooth": 1059.2910560192927,
+          "breaks": [
+            {
+              "index": 6,
+              "high": null,
+              "low": null,
+              "medianDrop": 4.289640183672645,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "queda difusa",
+              "artefact": false
+            },
+            {
+              "index": 7,
+              "high": 1059.2910560192927,
+              "low": 1054.504826492382,
+              "medianDrop": 4.786229526910574,
+              "artefact": false,
+              "pixelGap": 4,
+              "status": "confirmed",
+              "reason": "confirmada"
+            },
+            {
+              "index": 8,
+              "high": null,
+              "low": null,
+              "medianDrop": 4.2445449696704145,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "adjacentes fora do patamar",
+              "artefact": false
+            },
+            {
+              "index": 10,
+              "high": null,
+              "low": null,
+              "medianDrop": -1.0417282445575893,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            }
+          ],
+          "windows": [
+            {
+              "windowKm": 0.1,
+              "a": 0.13,
+              "b": 0.23,
+              "dropM": 4.327430293221596,
+              "slopeMKm": 43.27430293221596
+            },
+            {
+              "windowKm": 0.2,
+              "a": 0.07999999999999999,
+              "b": 0.28,
+              "dropM": 4.786229526910574,
+              "slopeMKm": 23.931147634552868
+            },
+            {
+              "windowKm": 0.3,
+              "a": 0.03,
+              "b": 0.32999999999999996,
+              "dropM": 4.786229526910574,
+              "slopeMKm": 15.954098423035251
+            },
+            {
+              "windowKm": 0.5,
+              "a": 0,
+              "b": 0.5,
+              "dropM": 4.786229526910574,
+              "slopeMKm": 9.572459053821149
+            },
+            {
+              "windowKm": 1,
+              "a": 0,
+              "b": 1,
+              "dropM": 4.786229526910574,
+              "slopeMKm": 4.786229526910574
+            },
+            {
+              "windowKm": 2,
+              "a": 0,
+              "b": 2,
+              "dropM": 4.786229526910574,
+              "slopeMKm": 2.393114763455287
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "B",
+      "lon": -44.13442,
+      "lat": -21.86958,
+      "note": "falso positivo conhecido",
+      "km": 12.972076726755793,
+      "vertex": 402,
+      "providers": {
+        "COPERNICUS_GLO30": {
+          "station": 433,
+          "distKm": 12.99,
+          "offsetM": 12.157028457657976,
+          "raw": 1052.1703452426643,
+          "native": 1054.0380859375,
+          "smooth": 1050.0854671376874,
+          "breaks": [
+            {
+              "index": 429,
+              "high": null,
+              "low": null,
+              "medianDrop": 1.2988992576974852,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 430,
+              "high": null,
+              "low": null,
+              "medianDrop": 1.5519575992632326,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 431,
+              "high": null,
+              "low": null,
+              "medianDrop": 1.1848865562878927,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 434,
+              "high": null,
+              "low": null,
+              "medianDrop": 3.4611121417087816,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "queda difusa",
+              "artefact": false
+            },
+            {
+              "index": 435,
+              "high": null,
+              "low": null,
+              "medianDrop": 3.4611121417087816,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "queda difusa",
+              "artefact": false
+            },
+            {
+              "index": 436,
+              "high": null,
+              "low": null,
+              "medianDrop": 2.756355025180028,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 437,
+              "high": null,
+              "low": null,
+              "medianDrop": 1.784173154977907,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 438,
+              "high": null,
+              "low": null,
+              "medianDrop": 0.3517153317500288,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            }
+          ],
+          "windows": [
+            {
+              "windowKm": 0.1,
+              "a": 12.94,
+              "b": 13.04,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.2,
+              "a": 12.89,
+              "b": 13.09,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.3,
+              "a": 12.84,
+              "b": 13.14,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.5,
+              "a": 12.74,
+              "b": 13.24,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 1,
+              "a": 12.49,
+              "b": 13.49,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 2,
+              "a": 11.99,
+              "b": 13.99,
+              "dropM": 4.585467137687374,
+              "slopeMKm": 2.292733568843687
+            }
+          ]
+        },
+        "ALOS_AW3D30": {
+          "station": 433,
+          "distKm": 12.99,
+          "offsetM": 12.157028457657976,
+          "raw": 1053.2822218057975,
+          "native": 1052,
+          "smooth": 1051.1867109535815,
+          "breaks": [
+            {
+              "index": 430,
+              "high": null,
+              "low": null,
+              "medianDrop": 0.08408804601367592,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 431,
+              "high": null,
+              "low": null,
+              "medianDrop": -0.06107290967793233,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 434,
+              "high": null,
+              "low": null,
+              "medianDrop": 1.1853541214593406,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 436,
+              "high": null,
+              "low": null,
+              "medianDrop": 1.740749579459134,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 437,
+              "high": null,
+              "low": null,
+              "medianDrop": 2.1778954744595467,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 438,
+              "high": null,
+              "low": null,
+              "medianDrop": 1.9542721049804186,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            }
+          ],
+          "windows": [
+            {
+              "windowKm": 0.1,
+              "a": 12.94,
+              "b": 13.04,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.2,
+              "a": 12.89,
+              "b": 13.09,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.3,
+              "a": 12.84,
+              "b": 13.14,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.5,
+              "a": 12.74,
+              "b": 13.24,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 1,
+              "a": 12.49,
+              "b": 13.49,
+              "dropM": 0.8998045958551302,
+              "slopeMKm": 0.8998045958551302
+            },
+            {
+              "windowKm": 2,
+              "a": 11.99,
+              "b": 13.99,
+              "dropM": 0.8998045958551302,
+              "slopeMKm": 0.4499022979275651
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "C",
+      "lon": -44.10645,
+      "lat": -21.61409,
+      "note": "queda 3–4 m + 1 m a 50 m",
+      "km": 79.79181965426865,
+      "vertex": 2533,
+      "providers": {
+        "COPERNICUS_GLO30": {
+          "station": 2659,
+          "distKm": 79.77,
+          "offsetM": 38.42243139298549,
+          "raw": 1003.5,
+          "native": 1003.5,
+          "smooth": 1004,
+          "breaks": [
+            {
+              "index": 2656,
+              "high": null,
+              "low": null,
+              "medianDrop": -4.060155862333886,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 2657,
+              "high": null,
+              "low": null,
+              "medianDrop": 2.5899124634750024,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 2659,
+              "high": null,
+              "low": null,
+              "medianDrop": 6.591574334198299,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "adjacentes fora do patamar",
+              "artefact": false
+            },
+            {
+              "index": 2662,
+              "high": 1012.4436481899975,
+              "low": 1003.5,
+              "medianDrop": 8.943648189997475,
+              "artefact": false,
+              "pixelGap": -8.72900390625,
+              "status": "rejected",
+              "reason": "vão < 2 m"
+            },
+            {
+              "index": 2664,
+              "high": null,
+              "low": null,
+              "medianDrop": 3.2877015051035414,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "patamar sem suporte",
+              "artefact": false
+            }
+          ],
+          "windows": [
+            {
+              "windowKm": 0.1,
+              "a": 79.72,
+              "b": 79.82,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.2,
+              "a": 79.67,
+              "b": 79.87,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.3,
+              "a": 79.61999999999999,
+              "b": 79.91999999999999,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.5,
+              "a": 79.52,
+              "b": 80.02,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 1,
+              "a": 79.27,
+              "b": 80.27,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 2,
+              "a": 78.33824037649633,
+              "b": 80.33824037649633,
+              "dropM": 2,
+              "slopeMKm": 1
+            }
+          ]
+        },
+        "ALOS_AW3D30": {
+          "station": 2659,
+          "distKm": 79.77,
+          "offsetM": 38.42243139298549,
+          "raw": 1015.6040290648546,
+          "native": 1017,
+          "smooth": 1015.1786825877965,
+          "breaks": [
+            {
+              "index": 2656,
+              "high": null,
+              "low": null,
+              "medianDrop": 0.7923611611716979,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 2657,
+              "high": null,
+              "low": null,
+              "medianDrop": 1.6599070473915845,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 2658,
+              "high": null,
+              "low": null,
+              "medianDrop": 3.7231151423757183,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "queda difusa",
+              "artefact": false
+            },
+            {
+              "index": 2659,
+              "high": 1019.8617248784818,
+              "low": 1014.8548110534657,
+              "medianDrop": 5.006913825016113,
+              "artefact": false,
+              "pixelGap": -7,
+              "status": "rejected",
+              "reason": "vão < 2 m"
+            },
+            {
+              "index": 2660,
+              "high": null,
+              "low": null,
+              "medianDrop": 6.357839320315293,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "queda difusa",
+              "artefact": false
+            },
+            {
+              "index": 2662,
+              "high": null,
+              "low": null,
+              "medianDrop": 7.189908438372527,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "queda difusa",
+              "artefact": false
+            },
+            {
+              "index": 2663,
+              "high": 1015.7879551420202,
+              "low": 1007.4611041248176,
+              "medianDrop": 8.32685101720267,
+              "artefact": false,
+              "pixelGap": -3,
+              "status": "rejected",
+              "reason": "vão < 2 m"
+            }
+          ],
+          "windows": [
+            {
+              "windowKm": 0.1,
+              "a": 79.72,
+              "b": 79.82,
+              "dropM": 0.41677706404118453,
+              "slopeMKm": 4.1677706404120825
+            },
+            {
+              "windowKm": 0.2,
+              "a": 79.67,
+              "b": 79.87,
+              "dropM": 0.6251655960619473,
+              "slopeMKm": 3.1258279803096922
+            },
+            {
+              "windowKm": 0.3,
+              "a": 79.61999999999999,
+              "b": 79.91999999999999,
+              "dropM": 0.6251655960619473,
+              "slopeMKm": 2.0838853202065106
+            },
+            {
+              "windowKm": 0.5,
+              "a": 79.52,
+              "b": 80.02,
+              "dropM": 0.6251655960619473,
+              "slopeMKm": 1.2503311921238947
+            },
+            {
+              "windowKm": 1,
+              "a": 79.27,
+              "b": 80.27,
+              "dropM": 0.6251655960619473,
+              "slopeMKm": 0.6251655960619473
+            },
+            {
+              "windowKm": 2,
+              "a": 78.33824037649633,
+              "b": 80.33824037649633,
+              "dropM": 0.6251655960619473,
+              "slopeMKm": 0.31258279803097366
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "D",
+      "lon": -44.1276,
+      "lat": -21.87144,
+      "note": "trecho plano, falso positivo",
+      "km": 13.729504223591945,
+      "vertex": 417,
+      "providers": {
+        "COPERNICUS_GLO30": {
+          "station": 458,
+          "distKm": 13.74,
+          "offsetM": 34.384654792225504,
+          "raw": 1046,
+          "native": 1046,
+          "smooth": 1050.0854671376874,
+          "breaks": [
+            {
+              "index": 458,
+              "high": null,
+              "low": null,
+              "medianDrop": 2.801834799844528,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 463,
+              "high": null,
+              "low": null,
+              "medianDrop": 0.3862383506857441,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            }
+          ],
+          "windows": [
+            {
+              "windowKm": 0.1,
+              "a": 13.69,
+              "b": 13.79,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.2,
+              "a": 13.64,
+              "b": 13.84,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.3,
+              "a": 13.59,
+              "b": 13.89,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.5,
+              "a": 13.49,
+              "b": 13.99,
+              "dropM": 4.585467137687374,
+              "slopeMKm": 9.170934275374748
+            },
+            {
+              "windowKm": 1,
+              "a": 13.24,
+              "b": 14.24,
+              "dropM": 4.585467137687374,
+              "slopeMKm": 4.585467137687374
+            },
+            {
+              "windowKm": 2,
+              "a": 12.74,
+              "b": 14.74,
+              "dropM": 5.085467137687374,
+              "slopeMKm": 2.542733568843687
+            }
+          ]
+        },
+        "ALOS_AW3D30": {
+          "station": 458,
+          "distKm": 13.74,
+          "offsetM": 34.384654792225504,
+          "raw": 1052.1791354441552,
+          "native": 1052,
+          "smooth": 1051.1867109535815,
+          "breaks": [
+            {
+              "index": 454,
+              "high": null,
+              "low": null,
+              "medianDrop": -0.6477307322281831,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 457,
+              "high": null,
+              "low": null,
+              "medianDrop": -0.49303707503895566,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 458,
+              "high": null,
+              "low": null,
+              "medianDrop": -1.4260132669382983,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            },
+            {
+              "index": 463,
+              "high": null,
+              "low": null,
+              "medianDrop": -0.979818600820181,
+              "pixelGap": null,
+              "status": "rejected",
+              "reason": "mediana < 3 m",
+              "artefact": false
+            }
+          ],
+          "windows": [
+            {
+              "windowKm": 0.1,
+              "a": 13.69,
+              "b": 13.79,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.2,
+              "a": 13.64,
+              "b": 13.84,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.3,
+              "a": 13.59,
+              "b": 13.89,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 0.5,
+              "a": 13.49,
+              "b": 13.99,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 1,
+              "a": 13.24,
+              "b": 14.24,
+              "dropM": 0,
+              "slopeMKm": 0
+            },
+            {
+              "windowKm": 2,
+              "a": 12.74,
+              "b": 14.74,
+              "dropM": 0,
+              "slopeMKm": 0
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

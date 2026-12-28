@@ -8,7 +8,7 @@ import { esriCaptureDate, getProvider, listProviders } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
 import type { LonLat, TelemetryStation } from '../types';
-import type { Feature } from 'geojson';
+import type { Feature, Point } from 'geojson';
 
 const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 
@@ -61,6 +61,8 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   map.addSource('kmmarks', { type: 'geojson', data: EMPTY });
   map.addSource('telemetry', { type: 'geojson', data: EMPTY, tolerance: 0,
     attribution: 'Telemetria: ANA · Hidro' });
+  map.addSource('photos', { type: 'geojson', data: EMPTY, tolerance: 0,
+    attribution: 'Fotos: Wikimedia Commons' });
 
   map.addLayer({ id: 'others', type: 'line', source: 'others',
     paint: { 'line-color': '#94a3b8', 'line-width': 2, 'line-dasharray': [2, 2] } });
@@ -135,6 +137,9 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
     layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-max-width': 10,
       'text-offset': [0, 1.6], 'text-anchor': 'top', 'text-allow-overlap': true },
     paint: { 'text-color': '#f0abfc', 'text-halo-color': '#1f1530', 'text-halo-width': 1.4 } });
+  map.addLayer({ id: 'photos', type: 'circle', source: 'photos',
+    paint: { 'circle-radius': 5.5, 'circle-color': '#c4b5fd',
+      'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } });
 }
 
 export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<maplibregl.Map | null> }) {
@@ -217,6 +222,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         src('kmmarks')?.setData(EMPTY);
       }
       applyTelemetry();
+      applyImages();
       applySlope();
     };
     const applyTelemetry = () => {
@@ -234,6 +240,22 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         }
       }
       (map.getSource('telemetry') as maplibregl.GeoJSONSource | undefined)?.setData(featureCollection(feats));
+    };
+    const applyImages = () => {
+      const st = useStore.getState();
+      const feats: Feature[] = [];
+      if (st.chartMode === 'images' && st.chartOpen && st.images) {
+        for (const p of st.images) {
+          if (st.imageWaypointId && p.wpid !== st.imageWaypointId) continue;
+          const wlabel = p.wpid === 'putin' ? 'Put-in'
+            : p.wpid === 'takeout' ? 'Take-out'
+            : st.waypoints.find(w => w.id === p.wpid)?.note ?? '';
+          feats.push(tpoint(p.point, {
+            wlabel, name: p.name, thumb: p.thumb, page: p.page, date: p.date ?? '',
+            dist: Math.round(p.dist), license: p.license ?? '', artist: p.artist ?? '' }));
+        }
+      }
+      (map.getSource('photos') as maplibregl.GeoJSONSource | undefined)?.setData(featureCollection(feats));
     };
     map.on('style.load', () => {
       addAnalysisLayers(map, styleKey.current);
@@ -258,6 +280,9 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
           s.slopeScale !== prev.slopeScale || s.slopeWindowKm !== prev.slopeWindowKm) applySlope();
       if (s.telemetryStations !== prev.telemetryStations || s.stationCode !== prev.stationCode ||
           s.chartMode !== prev.chartMode) applyTelemetry();
+      if (s.images !== prev.images || s.imageWaypointId !== prev.imageWaypointId ||
+          s.chartMode !== prev.chartMode || s.chartOpen !== prev.chartOpen ||
+          s.waypoints !== prev.waypoints) applyImages();
     });
     map.on('click', e => {
       setLayers(false);
@@ -269,6 +294,24 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         else if (target === 'takeOut') st.setTakeOut(point);
         else st.addWaypoint(point);
         if (target !== 'waypoint' && window.matchMedia('(max-width: 760px)').matches) st.setSidebarOpen(true);
+        return;
+      }
+      const photo = map.getLayer('photos') &&
+        map.queryRenderedFeatures(e.point, { layers: ['photos'] })[0];
+      if (photo) {
+        const p = photo.properties!;
+        const esc = (s: unknown) => String(s ?? '')
+          .replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+        const dist = p.dist >= 950 ? `${(p.dist / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km`
+          : `${p.dist} m`;
+        const date = p.date ? (p.date.length === 4 ? p.date : p.date.split('-').reverse().join('/')) : '';
+        new maplibregl.Popup({ closeButton: false, className: 'marker-pop photo-pop', offset: 10, maxWidth: '280px' })
+          .setLngLat((photo.geometry as Point).coordinates as LonLat)
+          .setHTML(`<a href="${esc(p.page)}" target="_blank" rel="noopener noreferrer">` +
+            `<img src="${esc(p.thumb)}" alt="" loading="lazy"/></a><b>${esc(p.name)}</b><br/>` +
+            [p.wlabel && `Ponto: ${esc(p.wlabel)}`, dist, date && `Foto: ${date}`,
+              p.license && esc(p.license)].filter(Boolean).join(' · '))
+          .addTo(map);
         return;
       }
       const tel = map.getLayer('telemetry') &&
@@ -305,7 +348,9 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         (!!map.getLayer('points') && map.queryRenderedFeatures(e.point, { layers: ['points'] })
           .some(f => f.properties?.role === 'waypoint')) ||
         (!!map.getLayer('telemetry') &&
-          map.queryRenderedFeatures(e.point, { layers: ['telemetry'] }).length > 0));
+          map.queryRenderedFeatures(e.point, { layers: ['telemetry'] }).length > 0) ||
+        (!!map.getLayer('photos') &&
+          map.queryRenderedFeatures(e.point, { layers: ['photos'] }).length > 0));
       map.getCanvas().style.cursor = overMarker ? 'pointer' : '';
       if (!st.route) return;
       const np = nearestPointOnLine(

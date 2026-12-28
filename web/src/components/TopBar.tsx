@@ -1,4 +1,4 @@
-import { ChartArea, PanelLeft, RadioTower, Waves } from 'lucide-react';
+import { ChartArea, Images, PanelLeft, RadioTower, Waves } from 'lucide-react';
 import { useStore } from '../store';
 import AuthButton from './AuthButton';
 import PlaceSearch from './PlaceSearch';
@@ -11,6 +11,7 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
   const chartOpen = useStore((s) => s.chartOpen);
   const chartMode = useStore((s) => s.chartMode);
   const setChartOpen = useStore((s) => s.setChartOpen);
+  const hasPoints = useStore((s) => s.waypoints.length > 0 || !!s.putIn || !!s.takeOut);
 
   return (
     <header>
@@ -30,9 +31,19 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
             setChartOpen(true);
           }
         }}><RadioTower /><span>Telemetria</span></button>}
-      {profile && <button className="btn" aria-pressed={chartOpen && chartMode !== 'telemetry'} title="Perfil da rota"
+      {hasPoints && <button className="btn" aria-pressed={chartMode === 'images' && chartOpen}
+        title="Imagens — fotos do Wikimedia Commons próximas aos pontos da rota"
         onClick={() => {
-          if (chartMode === 'telemetry') {
+          if (chartMode === 'images') setChartOpen(!chartOpen);
+          else {
+            useStore.getState().setChartMode('images');
+            setChartOpen(true);
+          }
+        }}><Images /><span>Imagens</span></button>}
+      {profile && <button className="btn" title="Perfil da rota"
+        aria-pressed={chartOpen && chartMode !== 'telemetry' && chartMode !== 'images'}
+        onClick={() => {
+          if (chartMode === 'telemetry' || chartMode === 'images') {
             useStore.getState().setChartMode('elevation');
             setChartOpen(true);
           } else setChartOpen(!chartOpen);

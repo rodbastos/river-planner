@@ -55,8 +55,19 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   Camadas de análise ficam em sources próprios (`route`, `selection`, `points`, `hoverpt`, `kmmarks`,
   `slope`, `hydro`, `candidate`, `snap`, `others`) — troca de basemap não toca nelas (`styledata` re-adiciona).
 - **Elevação**: function callable `sample_elevation` (auth obrigatória) → `functions/dem.py`
-  amostra Copernicus DEM GLO-30 COGs no bucket público `copernicus-dem-30m` (S3) via rasterio/vsicurl.
-  Tiles: `Copernicus_DSM_COG_10_{S|N}{lat}_00_{W|E}{lon}_DEM.tif`, 1°×1°, bilinear, cache LRU de datasets.
+  amostra DEMs em COGs públicos via rasterio/vsicurl, com abstração `Provider` (`dem.PROVIDERS`)
+  selecionada pelo parâmetro `source` do callable (`COPERNICUS_GLO30` default | `ALOS_AW3D30`).
+  Providers: Copernicus DEM GLO-30 no bucket `copernicus-dem-30m` (S3; tiles
+  `Copernicus_DSM_COG_10_{S|N}{lat}_00_{W|E}{lon}_DEM.tif` + WBM em `AUXFILES/`) e ALOS AW3D30
+  v3.2 na coleção JAXA `JAXA.EORC_ALOS.PRISM_AW3D30.v3.2_global` (Wasabi `je-pds`, nível 3, tiles
+  `.../2021-02/3/W045.00-W044.00/W045.00-S22.00-W044.00-S21.00-DSM.tiff` + `-MSK.tiff`).
+  Todos 1°×1°, bilinear, cache LRU de datasets. A máscara entra no condicionamento e na validade:
+  WBM 2/3 = água editada; MSK `& 3` = 2/3 = água/mar, `== 1` = nuvem/neve sem preenchimento
+  (pixel inválido → nodata), MSK ≥ 4 = void preenchido por outro DEM (válido). O campo `wbm`/`waterMask`
+  carrega o valor bruto da máscara (classe WBM ou byte MSK); o frontend normaliza com `maskClass`
+  (`msk & 3` no ALOS) e usa classes de artefact por provider (`MASK_ARTEFACT_CLASSES`).
+  Perfis guardam `elevationSource`/`elevationSourceVersion`; legados sem o campo = Copernicus.
+  Cache em memória por `route.line` × provider (WeakMap) permite alternar sem refazer consultas.
 - **Auth**: Google sign-in obrigatório. Function `sample_elevation` e regras do Firestore
   rejeitam anônimo/não-autenticado (`firebase.sign_in_provider != 'anonymous'`).
 - **Estado**: `web/src/store.ts` (zustand). Sincronização mapa↔gráfico via `hoverKm` (distância ao longo do rio).
@@ -94,6 +105,18 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   dir) e chuva mm/h em barras invertidas no topo (3º eixo); arraste no gráfico dá zoom no
   período (dataZoomSelect + `inside` na roda) e um botão restaura o período inteiro.
   Períodos: 7/14/30 dias e 12 meses (padrão).
+- **Imagens**: modo `images` do painel inferior (botão na TopBar, visível com pontos na rota) →
+  `lib/commons.ts/searchCommonsImages` consulta o MediaWiki Action API do Wikimedia Commons
+  (`generator=geosearch`, ns 6, `iiprop=url|mime|extmetadata`, `origin=*` para CORS; raio máx. 10 km).
+  Centros de busca: put-in (`wpid 'putin'`), marcadores e take-out (`'takeout'`). Resultados ficam em
+  `images` na store (lista plana, dedupe por `pageId`; cada foto ganha `wpid`/`dist` do ponto mais
+  próximo; cache em memória por coordenada+raio); ponto/raio alterado com o painel aberto refaz a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
+  única ordenada por ponto+distância, com badge colorido do ponto em cada card, filtro por
+  ponto e raio (500 m–10 km), lightbox com "Ver no mapa"/link pro Commons e botão que cria um
+  marcador comum na coordenada da foto (nota=título, obs=data/autor/licença/URL). O X em cada card
+  oculta a foto (`hiddenImages` na store, persistido em `river-planner:hidden-images:v1`).
+  As posições das fotos vão para o source `photos` no mapa (popup com thumbnail). Fechar o
+  painel sai do modo, como na telemetria.
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
 - **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
   'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique
@@ -115,3 +138,6 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   Docs salvos por uid anônimo antigo ficam órfãos — corrigir `ownerId` no console do Firestore.
 - v0.2 (não implementado): roteamento BHO6 (`cotrecho`/`nutrjus`), GeoPackage nacional.
 - KML de teste: `Tracados-Alto-Parnaiba.kml` (Riozinho→Parnaíba, ~118 km).
+- Benchmark de elevação: `tools/elevbench/bench.mjs` compara os providers nos pontos de validação
+  do Rio Grande, MG (quedas reais e falsos positivos conhecidos) — monta a rota na BHO6 local,
+  amostra via `tools/elevbench/sample.py` (venv de `functions/`) e gera `report.txt`/`report.json`.

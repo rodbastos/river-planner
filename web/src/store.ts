@@ -1,27 +1,48 @@
 import { create } from 'zustand';
 import { httpsCallable } from 'firebase/functions';
 import { doc, getDoc } from 'firebase/firestore';
-import { lineString } from '@turf/helpers';
+import { lineString, point as tpoint } from '@turf/helpers';
+import distance from '@turf/distance';
 import { hydro, type Choice, type Candidate, type Queries } from './lib/hydro';
 import type { Feature, LineString } from 'geojson';
 import { db, fns } from './lib/firebase';
 import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
+import { searchCommonsImages } from './lib/commons';
 import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
   SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
-import type { BreakSide, ChartMode, ElevationProfile, LonLat, RouteData, TelemetrySample, TelemetryStation, TelemetryStats, TrackImport, Waypoint } from './types';
+import type { BreakSide, ChartMode, CommonsImage, ElevationProfile, ElevationSource, LonLat, RouteData, TelemetrySample, TelemetryStation, TelemetryStats, TrackImport, Waypoint } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
 const VIEW_KEY = 'river-planner:view:v1';
 const SESSION_KEY = 'river-planner:session:v1';
+const HIDDEN_KEY = 'river-planner:hidden-images:v1';
 export const SLOPE_WINDOWS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
+
+const ELEVATION_SOURCE_IDS: ElevationSource[] = ['COPERNICUS_GLO30', 'ALOS_AW3D30'];
+
+function loadHidden() {
+  try {
+    const v = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]');
+    return new Set<number>(Array.isArray(v) ? v.filter(n => typeof n === 'number') : []);
+  } catch {
+    return new Set<number>();
+  }
+}
+
+function saveHidden(hidden: Set<number>) {
+  try {
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden].slice(-300)));
+  } catch { /* Keep the app usable when browser storage is blocked or full. */ }
+}
 
 function loadLayers() {
   const defaults = {
     providerId: getProvider().id, rivers: false, showLabels: false,
     slopeLayer: false, slopeScale: 'absolute' as SlopeScale, slopeWindowKm: 5,
+    elevationSource: 'COPERNICUS_GLO30' as ElevationSource,
   };
   try {
     const saved = JSON.parse(localStorage.getItem(LAYER_KEY) ?? '{}');
@@ -32,6 +53,8 @@ function loadLayers() {
       slopeLayer: saved.slopeLayer === true,
       slopeScale: saved.slopeScale === 'relative' ? 'relative' as const : defaults.slopeScale,
       slopeWindowKm: SLOPE_WINDOWS.find(w => w === saved.slopeWindowKm) ?? defaults.slopeWindowKm,
+      elevationSource: ELEVATION_SOURCE_IDS.includes(saved.elevationSource)
+        ? saved.elevationSource as ElevationSource : defaults.elevationSource,
     };
   } catch {
     return defaults;
@@ -92,8 +115,8 @@ function readSession(): SessionDoc | null {
         w.point.every((n) => typeof n === 'number')
           ? [{ id: w.id, point: [w.point[0], w.point[1]] as LonLat,
             note: typeof w.note === 'string' ? w.note : '',
-            obs: typeof w.obs === 'string' ? w.obs : undefined,
-            color: typeof w.color === 'string' ? w.color : undefined }]
+            ...(typeof w.obs === 'string' ? { obs: w.obs } : {}),
+            ...(typeof w.color === 'string' ? { color: w.color } : {}) }]
           : []) : [],
       name: typeof s.name === 'string' ? s.name : s.route.name ?? '',
       saved: s.saved?.id && s.saved?.ownerId
@@ -147,6 +170,16 @@ interface AppState extends ReturnType<typeof loadLayers> {
   statsStatus: 'idle' | 'loading' | 'ok' | 'empty' | 'error';
   seriesLoading: boolean;
   seriesError: string | null;
+  /** Fotos do Commons próximas aos marcadores; null = nunca buscado. */
+  images: CommonsImage[] | null;
+  imagesLoading: boolean;
+  imagesError: string | null;
+  /** Raio da busca no Commons, em metros (máx. 10 km na API). */
+  imageRadius: number;
+  /** Filtro do painel: null = todos os marcadores. */
+  imageWaypointId: string | null;
+  /** Fotos ocultadas pelo usuário (pageIds), persistidas em localStorage. */
+  hiddenImages: Set<number>;
   sidebarOpen: boolean;
   picking: 'putIn' | 'takeOut' | 'waypoint' | null;
   mapTarget: { point: LonLat; seq: number } | null;
@@ -167,6 +200,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setSlopeWindowKm: (v: number) => void;
   setSlopeLayer: (v: boolean) => void;
   setSlopeScale: (v: SlopeScale) => void;
+  setElevationSource: (v: ElevationSource) => void;
   setShowLabels: (v: boolean) => void;
   setChartMode: (v: ChartMode) => void;
   setChartOpen: (v: boolean) => void;
@@ -177,11 +211,15 @@ interface AppState extends ReturnType<typeof loadLayers> {
   fetchStats: () => Promise<void>;
   fetchTelemetryAt: (code: string, day: string) =>
     Promise<{ date: string | null; cota: number | null; vazao: number | null } | null>;
+  fetchImages: (force?: boolean) => Promise<void>;
+  setImageRadius: (m: number) => void;
+  setImageWaypoint: (id: string | null) => void;
   setSidebarOpen: (v: boolean) => void;
   setRoute: (r: RouteData | null) => void;
   setPutIn: (v: LonLat | null) => void;
   setTakeOut: (v: LonLat | null) => void;
-  addWaypoint: (point: LonLat) => void;
+  addWaypoint: (point: LonLat, init?: { note?: string; obs?: string; color?: string }) => void;
+  hideImage: (pageId: number) => void;
   updateWaypoint: (id: string, patch: Partial<Omit<Waypoint, 'id'>>) => void;
   removeWaypoint: (id: string) => void;
   flyTo: (point: LonLat) => void;
@@ -198,6 +236,16 @@ const telemetryReset = { telemetryStations: null, telemetryLoading: false, telem
   seriesLoading: false, seriesError: null };
 const seriesCache = new Map<string, TelemetrySample[]>();
 const statsCache = new Map<string, TelemetryStats>();
+const commonsCache = new Map<string, CommonsImage[]>();
+// Perfis por provider para a mesma geometria — alternar a fonte não repete a consulta.
+const profileCache = new WeakMap<Feature<LineString>, Map<ElevationSource, ElevationProfile>>();
+function cacheProfile(line: Feature<LineString>, source: ElevationSource, p: ElevationProfile) {
+  let m = profileCache.get(line);
+  if (!m) profileCache.set(line, m = new Map());
+  m.set(source, p);
+}
+let imagesReq = 0;
+let profileReq = 0;
 let request = 0;
 let refinement: AbortController | undefined;
 function nextRequest() {
@@ -206,6 +254,7 @@ function nextRequest() {
   return ++request;
 }
 const bootSession = loadSession();
+const bootLayers = loadLayers();
 
 export const useStore = create<AppState>((set, get) => ({
   ...idle,
@@ -224,7 +273,15 @@ export const useStore = create<AppState>((set, get) => ({
   ...telemetryReset,
   stationCode: bootSession?.telemetryStation ?? null,
   telemetryRange: bootSession?.telemetryRange ?? 'MESES_12',
-  ...loadLayers(),
+  images: null,
+  imagesLoading: false,
+  imagesError: null,
+  imageRadius: 5000,
+  imageWaypointId: null,
+  hiddenImages: loadHidden(),
+  ...bootLayers,
+  // O provider do perfil restaurado manda; sem perfil, a última fonte usada.
+  elevationSource: bootSession?.profile?.elevationSource ?? bootLayers.elevationSource,
   chartMode: 'elevation',
   chartOpen: true,
   sidebarOpen: true,
@@ -235,17 +292,36 @@ export const useStore = create<AppState>((set, get) => ({
   setSlopeWindowKm: (v) => set({ slopeWindowKm: v }),
   setSlopeLayer: (v) => set({ slopeLayer: v }),
   setSlopeScale: (v) => set({ slopeScale: v }),
+  setElevationSource: (v) => {
+    if (v === get().elevationSource) return;
+    const { route, profile } = get();
+    // Guarda o perfil atual antes de trocar — voltar à fonte não refaz a consulta.
+    if (route && profile) {
+      cacheProfile(route.line, profile.elevationSource ?? 'COPERNICUS_GLO30', profile);
+    }
+    const cached = route ? profileCache.get(route.line)?.get(v) ?? null : null;
+    // Invalida fetches em andamento de outra fonte; com cache o spinner some já.
+    profileReq++;
+    set({ elevationSource: v, profileError: null,
+      profileLoading: !!(route && !cached), ...(route ? { profile: cached } : {}) });
+    if (route && !cached) void get().fetchProfile();
+  },
   setShowLabels: (v) => set({ showLabels: v }),
   setChartMode: (v) => {
     set({ chartMode: v });
     if (v === 'telemetry' && !get().telemetryStations && !get().telemetryLoading) {
       void get().fetchStations();
     }
+    if (v === 'images' && !get().images && !get().imagesLoading) {
+      void get().fetchImages();
+    }
   },
   setChartOpen: (v) => set((s) => ({
     chartOpen: v,
-    // Fechar o painel no modo telemetria sai do modo — some o marcador no mapa.
-    chartMode: !v && s.chartMode === 'telemetry' ? 'elevation' : s.chartMode,
+    // Fechar o painel nos modos telemetria/imagens sai do modo — somem os
+    // marcadores auxiliares no mapa (estação, posições das fotos).
+    chartMode: !v && (s.chartMode === 'telemetry' || s.chartMode === 'images')
+      ? 'elevation' : s.chartMode,
   })),
   setSidebarOpen: (v) => set({ sidebarOpen: v }),
   setRoute: (r) => set({ route: r, profile: null, selection: null, ...telemetryReset }),
@@ -353,17 +429,77 @@ export const useStore = create<AppState>((set, get) => ({
   setTakeOut: (v) => get().setPoints(get().putIn, v),
   setPoints: (putIn, takeOut) => {
     nextRequest();
-    set({ ...idle, putIn, takeOut, picking: null });
+    const f = get().imageWaypointId;
+    set({ ...idle, putIn, takeOut, picking: null,
+      imageWaypointId: (f === 'putin' && !putIn) || (f === 'takeout' && !takeOut) ? null : f });
   },
-  addWaypoint: (point) => set({
-    waypoints: [...get().waypoints, { id: crypto.randomUUID(), point, note: '', color: WAYPOINT_DEFAULT_COLOR }],
+  addWaypoint: (point, init) => set({
+    waypoints: [...get().waypoints, { id: crypto.randomUUID(), point,
+      note: init?.note ?? '', color: init?.color ?? WAYPOINT_DEFAULT_COLOR,
+      ...(init?.obs ? { obs: init.obs } : {}) }],
   }),
+  hideImage: (pageId) => {
+    const hiddenImages = new Set(get().hiddenImages).add(pageId);
+    saveHidden(hiddenImages);
+    set({ hiddenImages,
+      images: get().images?.filter(p => p.pageId !== pageId) ?? null });
+  },
   updateWaypoint: (id, patch) => set({
     waypoints: get().waypoints.map((w) => w.id === id ? { ...w, ...patch } : w),
   }),
   removeWaypoint: (id) => set({
     waypoints: get().waypoints.filter((w) => w.id !== id),
+    imageWaypointId: get().imageWaypointId === id ? null : get().imageWaypointId,
   }),
+  setImageRadius: (v) => set({ imageRadius: v }),
+  setImageWaypoint: (id) => set({ imageWaypointId: id }),
+  fetchImages: async (force = false) => {
+    const { waypoints, putIn, takeOut, imageRadius } = get();
+    // Put-in e take-out entram como centros de busca com ids sintéticos.
+    const centers = [
+      ...(putIn ? [{ id: 'putin', point: putIn as LonLat }] : []),
+      ...waypoints.map(w => ({ id: w.id, point: w.point as LonLat })),
+      ...(takeOut ? [{ id: 'takeout', point: takeOut as LonLat }] : []),
+    ];
+    if (!centers.length) {
+      set({ images: [], imagesLoading: false, imagesError: null });
+      return;
+    }
+    const id = ++imagesReq;
+    set({ imagesLoading: true, imagesError: null });
+    let failed = 0;
+    const lists = await Promise.all(centers.map(async (c) => {
+      const key = `${c.point[0]},${c.point[1]}|${imageRadius}`;
+      try {
+        let photos = !force && commonsCache.get(key);
+        if (!photos) {
+          photos = await searchCommonsImages(c.point, imageRadius);
+          commonsCache.set(key, photos);
+        }
+        return photos;
+      } catch { failed++; return []; }
+    }));
+    if (id !== imagesReq) return;
+    const seen = new Set<number>();
+    const hidden = get().hiddenImages;
+    const merged = lists.flat()
+      .filter(p => !seen.has(p.pageId) && !hidden.has(p.pageId) && seen.add(p.pageId));
+    const order = new Map(centers.map((c, i) => [c.id, i]));
+    // Cada foto fica atribuída ao ponto mais próximo dela.
+    const images = merged.map(p => {
+      let wpid = '', dist = Infinity;
+      for (const c of centers) {
+        const d = distance(tpoint(p.point), tpoint(c.point), { units: 'meters' });
+        if (d < dist) { dist = d; wpid = c.id; }
+      }
+      return { ...p, wpid, dist };
+    }).sort((a, b) => (order.get(a.wpid) ?? 0) - (order.get(b.wpid) ?? 0) || a.dist - b.dist);
+    set({ images, imagesLoading: false,
+      imagesError: failed === centers.length
+        ? 'Não foi possível consultar o Wikimedia Commons.'
+        : failed ? `Sem resposta para ${failed} ${failed === 1 ? 'ponto' : 'pontos'}.`
+        : null });
+  },
   flyTo: (point) => set({ mapTarget: { point, seq: (get().mapTarget?.seq ?? 0) + 1 } }),
   findRivers: async () => {
     const { putIn, takeOut } = get();
@@ -430,7 +566,11 @@ export const useStore = create<AppState>((set, get) => ({
       osmNotice: 'Traçado atualizado com o OpenStreetMap.' });
     await get().fetchProfile();
   },
-  setProfile: (p) => set({ profile: p }),
+  setProfile: (p) => {
+    const { route } = get();
+    if (route && p) cacheProfile(route.line, p.elevationSource ?? 'COPERNICUS_GLO30', p);
+    set({ profile: p, ...(p ? { elevationSource: p.elevationSource ?? get().elevationSource } : {}) });
+  },
 
   importTrack: (name, text) => get().loadImport(parseTrackFile(name, text)),
 
@@ -454,24 +594,29 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   fetchProfile: async () => {
-    const { route } = get();
+    const { route, elevationSource } = get();
     if (!route) return;
+    const source = elevationSource;
+    const req = ++profileReq;
     set({ profileLoading: true, profileError: null });
     try {
+      let version: string | undefined;
       async function sample(points: LonLat[]) {
         if (!fns) throw new Error('Firebase unavailable');
-        const call = httpsCallable<{ coords: LonLat[] }, {
+        const call = httpsCallable<{ coords: LonLat[]; source: ElevationSource }, {
           elevations: ElevationProfile['raw'];
           native?: ElevationProfile['native'];
           waterMask?: ElevationProfile['waterMask'];
+          version?: string;
         }>(fns, 'sample_elevation', { timeout: 300_000 });
         const values: ElevationProfile['raw'] = [];
         const native: NonNullable<ElevationProfile['native']> = [];
         const mask: NonNullable<ElevationProfile['waterMask']> = [];
         // The callable accepts at most 20,000 coordinates per request.
         for (let i = 0; i < points.length; i += 20_000) {
-          const res = await call({ coords: points.slice(i, i + 20_000) });
+          const res = await call({ coords: points.slice(i, i + 20_000), source });
           if (get().route !== route) throw new Error('Route changed');
+          version ??= res.data.version;
           values.push(...res.data.elevations);
           native.push(...(res.data.native ?? res.data.elevations));
           mask.push(...(res.data.waterMask ?? res.data.elevations.map(() => null)));
@@ -493,9 +638,9 @@ export const useStore = create<AppState>((set, get) => ({
       const breakCells: NonNullable<ElevationProfile['breakCells']> = {};
       if (paths.length && fns) {
         try {
-          const call = httpsCallable<{ coords: LonLat[]; pixelPathLengths: number[] },
+          const call = httpsCallable<{ coords: LonLat[]; pixelPathLengths: number[]; source: ElevationSource },
             { pixels?: (BreakSide | null)[] }>(fns, 'sample_elevation', { timeout: 60_000 });
-          const res = await call({ coords: paths.flat(), pixelPathLengths: paths.map(p => p.length) });
+          const res = await call({ coords: paths.flat(), pixelPathLengths: paths.map(p => p.length), source });
           const pixels = res.data.pixels ?? [];
           // An old function build returns elevations here; only store real cells.
           if (pixels.length === paths.length) {
@@ -505,10 +650,14 @@ export const useStore = create<AppState>((set, get) => ({
         if (get().route !== route) return;
       }
       const profile = processProfile(route.line, { distKm, coords, raw, native, waterMask: mask,
-        sampleStepM: SAMPLE_STEP_M, breakCells, algoVersion: PROFILE_ALGO_VERSION });
+        sampleStepM: SAMPLE_STEP_M, breakCells, algoVersion: PROFILE_ALGO_VERSION,
+        elevationSource: source, elevationSourceVersion: version });
+      cacheProfile(route.line, source, profile);
+      // Uma resposta tardia fica no cache, mas não vira o perfil ativo.
+      if (req !== profileReq || get().route !== route) return;
       set({ profile, profileLoading: false });
     } catch (e) {
-      if (get().route !== route) return;
+      if (req !== profileReq || get().route !== route) return;
       set({
         profileLoading: false,
         profileError: !fns ? 'Firebase não configurado — sem acesso à função de elevação.'
@@ -534,17 +683,22 @@ export const useStore = create<AppState>((set, get) => ({
       profile: null,
       selection: null,
       profileError: null,
+      images: null,
+      imagesLoading: false,
+      imagesError: null,
+      imageWaypointId: null,
     });
   },
 }));
 
 useStore.subscribe((state, prev) => {
-  const { providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm } = state;
+  const { providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm, elevationSource } = state;
   if (providerId === prev.providerId && rivers === prev.rivers && showLabels === prev.showLabels &&
-      slopeLayer === prev.slopeLayer && slopeScale === prev.slopeScale && slopeWindowKm === prev.slopeWindowKm) return;
+      slopeLayer === prev.slopeLayer && slopeScale === prev.slopeScale &&
+      slopeWindowKm === prev.slopeWindowKm && elevationSource === prev.elevationSource) return;
   try {
     localStorage.setItem(LAYER_KEY, JSON.stringify({
-      providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm,
+      providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm, elevationSource,
     }));
   } catch {
     // Keep the controls usable when browser storage is blocked or full.
@@ -561,6 +715,17 @@ useStore.subscribe((state, prev) => {
   }
   if (state.route && state.chartMode === 'telemetry' && !state.telemetryLoading) {
     void state.fetchStations();
+  }
+});
+
+// As fotos pertencem aos pontos (marcadores + put-in/take-out): qualquer um
+// alterado com o painel de imagens aberto dispara nova busca (o cache por
+// coordenada+raio torna os pontos intactos grátis).
+useStore.subscribe((state, prev) => {
+  if (state.chartMode !== 'images' || !state.chartOpen) return;
+  if (state.waypoints !== prev.waypoints || state.putIn !== prev.putIn ||
+      state.takeOut !== prev.takeOut || state.imageRadius !== prev.imageRadius) {
+    void state.fetchImages();
   }
 });
 
