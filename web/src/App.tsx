@@ -11,6 +11,7 @@ export default function App() {
   const sidebarOpen = useStore((s) => s.sidebarOpen);
   const chartOpen = useStore((s) => s.chartOpen);
   const profile = useStore((s) => s.profile);
+  const telemetryPanel = useStore((s) => s.chartMode === 'telemetry' && !!s.route);
 
   return (
     <div className="app">
@@ -19,7 +20,7 @@ export default function App() {
         <div className="sidebar" hidden={!sidebarOpen}><SidePanel /></div>
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1"><MapView mapRef={mapRef} /></div>
-          {chartOpen && profile && (
+          {chartOpen && (profile || telemetryPanel) && (
             <div className="chart">
               <ChartPanel />
             </div>

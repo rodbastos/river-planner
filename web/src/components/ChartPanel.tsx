@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
 import * as echarts from 'echarts';
-import { ChevronDown, X } from 'lucide-react';
+import { ChevronDown, RadioTower, X } from 'lucide-react';
 import { SLOPE_WINDOWS, useStore } from '../store';
 import { slopeQuality, slopeWindows } from '../lib/geo';
 
 const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+const TELEMETRY_DAYS = [2, 7, 14, 21, 30];
+const ts = (t: string) => new Date(t.replace(' ', 'T')).getTime();
 
 export default function ChartPanel() {
   const ref = useRef<HTMLDivElement>(null);
@@ -17,6 +19,14 @@ export default function ChartPanel() {
   const setHoverKm = useStore((s) => s.setHoverKm);
   const setSelection = useStore((s) => s.setSelection);
   const selection = useStore(s => s.selection);
+  const stations = useStore(s => s.telemetryStations);
+  const stationsLoading = useStore(s => s.telemetryLoading);
+  const stationsError = useStore(s => s.telemetryError);
+  const stationCode = useStore(s => s.stationCode);
+  const telemetryDays = useStore(s => s.telemetryDays);
+  const telemetrySeries = useStore(s => s.telemetrySeries);
+  const seriesLoading = useStore(s => s.seriesLoading);
+  const seriesError = useStore(s => s.seriesError);
   const st = useStore.getState;
 
   // init
@@ -26,11 +36,13 @@ export default function ChartPanel() {
     chartRef.current = chart;
 
     chart.on('updateAxisPointer', (e: any) => {
+      if (st().chartMode === 'telemetry') return;
       const v = e.axesInfo?.[0]?.value;
       if (typeof v === 'number') setHoverKm(v);
     });
     chart.on('globalout', () => setHoverKm(null));
     chart.on('brushEnd', (params: any) => {
+      if (st().chartMode === 'telemetry') return;
       const area = params.areas?.[0];
       if (!area) { setSelection(null); return; }
       let range: [number, number] | null = null;
@@ -56,6 +68,52 @@ export default function ChartPanel() {
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
+    if (chartMode === 'telemetry') {
+      if (!telemetrySeries?.length) { chart.clear(); return; }
+      const tdata = (key: 'cota' | 'vazao' | 'chuva') =>
+        telemetrySeries.map(p => [ts(p.t), p[key]]);
+      chart.setOption(
+        {
+          animation: false,
+          textStyle: { color: '#b4c7d0', fontFamily: 'Manrope Variable' },
+          grid: [
+            { left: 56, right: 62, top: 40, height: '46%' },
+            { left: 56, right: 62, top: '70%', bottom: 32 },
+          ],
+          xAxis: [
+            { type: 'time', gridIndex: 0, axisLabel: { hideOverlap: true },
+              splitLine: { lineStyle: { color: '#243744' } } },
+            { type: 'time', gridIndex: 1, axisLabel: { hideOverlap: true },
+              splitLine: { show: false } },
+          ],
+          yAxis: [
+            { type: 'value', gridIndex: 0, name: 'cota (cm)', scale: true,
+              splitLine: { lineStyle: { color: '#243744' } } },
+            { type: 'value', gridIndex: 0, name: 'm³/s', scale: true, position: 'right',
+              splitLine: { show: false } },
+            { type: 'value', gridIndex: 1, name: 'mm', scale: true, inverse: true,
+              splitLine: { show: false } },
+          ],
+          axisPointer: { link: [{ xAxisIndex: 'all' }] },
+          tooltip: { trigger: 'axis', confine: true, backgroundColor: '#132632', textStyle: { color: '#fff' },
+            valueFormatter: (v: number) => v == null ? 'Sem dado'
+              : v.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) },
+          legend: { top: 2, textStyle: { color: '#b4c7d0' } },
+          series: [
+            { name: 'Cota (cm)', type: 'line', showSymbol: false, connectNulls: true,
+              xAxisIndex: 0, yAxisIndex: 0, data: tdata('cota'),
+              lineStyle: { width: 2, color: '#38bdf8' }, itemStyle: { color: '#38bdf8' } },
+            { name: 'Vazão (m³/s)', type: 'line', showSymbol: false, connectNulls: true,
+              xAxisIndex: 0, yAxisIndex: 1, data: tdata('vazao'),
+              lineStyle: { width: 1.5, color: '#52e2c0' }, itemStyle: { color: '#52e2c0' } },
+            { name: 'Chuva (mm)', type: 'bar', xAxisIndex: 1, yAxisIndex: 2,
+              data: tdata('chuva'), itemStyle: { color: '#a78bfa' } },
+          ],
+        },
+        { notMerge: true }
+      );
+      return;
+    }
     if (!profile) { chart.clear(); return; }
 
     const { distKm, smooth, raw } = profile;
@@ -114,9 +172,10 @@ export default function ChartPanel() {
       { notMerge: true }
     );
     chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'lineX', brushMode: 'single' } });
-  }, [profile, chartMode, slopeWindowKm, chartOpen]);
+  }, [profile, chartMode, slopeWindowKm, chartOpen, telemetrySeries]);
 
   useEffect(() => {
+    if (chartMode === 'telemetry') return;
     chartRef.current?.dispatchAction({ type: 'brush', areas: selection
       ? [{ brushType: 'lineX', xAxisIndex: 0, coordRange: selection }] : [] });
   }, [selection, profile, chartMode, slopeWindowKm]);
@@ -124,7 +183,7 @@ export default function ChartPanel() {
   // map → chart: move tooltip/cursor to hoverKm
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || !profile) return;
+    if (!chart || !profile || chartMode === 'telemetry') return;
     if (hoverKm == null) { chart.dispatchAction({ type: 'hideTip' }); return; }
     // nearest index
     const d = profile.distKm;
@@ -133,24 +192,49 @@ export default function ChartPanel() {
     if (lo > 0 && (hoverKm - d[lo - 1] < d[lo] - hoverKm ||
         (d[lo] === profile.upstreamFromKm && hoverKm < d[lo]))) lo--;
     chart.dispatchAction({ type: 'showTip', seriesIndex: 0, dataIndex: lo }, { silent: true });
-  }, [hoverKm, profile]);
+  }, [hoverKm, profile, chartMode]);
 
-  if (!profile) return null;
+  if (!profile && chartMode !== 'telemetry') return null;
+  const station = stations?.find(s => s.code === stationCode);
   return <>
     <div className="chart-tools">
-      {(['elevation', 'slope'] as const).map(mode => <button className="btn" key={mode}
-        aria-pressed={mode === chartMode} onClick={() => st().setChartMode(mode)}>
-        {mode === 'elevation' ? 'Elevação' : 'Declividade'}
-      </button>)}
-      {chartMode === 'slope' && <select aria-label="Janela da declividade" value={slopeWindowKm}
-        onChange={e => st().setSlopeWindowKm(Number(e.target.value))}>
-        {SLOPE_WINDOWS.map(w => <option key={w} value={w}>{w.toLocaleString('pt-BR')} km</option>)}
-      </select>}
-      {selection ? <button className="icon" title="Limpar seleção" onClick={() => setSelection(null)}><X /></button>
-        : <span>{chartMode === 'slope' && slopeWindowKm <= 1
-          ? 'Janelas curtas são mais sensíveis a erros de elevação.'
-          : 'Arraste no gráfico para analisar um trecho'}</span>}
-      <button className="icon ml-auto" title="Recolher perfil" onClick={() => st().setChartOpen(false)}><ChevronDown /></button>
+      {chartMode === 'telemetry' ? <>
+        <select aria-label="Estação telemétrica" value={stationCode ?? ''}
+          onChange={e => st().selectStation(e.target.value || null)}>
+          {!stations?.length && <option value="">—</option>}
+          {stations?.map(s => <option key={s.code} value={s.code}>
+            {s.name}{s.river && s.river !== 'N/A' ? ` · ${s.river}` : ''}
+            {' · '}{fmt(s.distKm)} km{s.operating ? '' : ' (inativa)'}
+          </option>)}
+        </select>
+        <select aria-label="Período da série" value={telemetryDays}
+          onChange={e => st().setTelemetryDays(Number(e.target.value))}>
+          {TELEMETRY_DAYS.map(d => <option key={d} value={d}>{d} dias</option>)}
+        </select>
+        <span>{stationsLoading ? 'Buscando estações na ANA…'
+          : seriesLoading ? 'Carregando série…'
+          : stationsError ?? seriesError
+          ?? (station ? `${station.kind === 'Fluviometrica' ? 'Fluviométrica' : 'Pluviométrica'} · ${station.municipality}/${station.uf} · ANA/Hidro` : '')}</span>
+      </> : <>
+        {(['elevation', 'slope'] as const).map(mode => <button className="btn" key={mode}
+          aria-pressed={mode === chartMode} onClick={() => st().setChartMode(mode)}>
+          {mode === 'elevation' ? 'Elevação' : 'Declividade'}
+        </button>)}
+        {chartMode === 'slope' && <select aria-label="Janela da declividade" value={slopeWindowKm}
+          onChange={e => st().setSlopeWindowKm(Number(e.target.value))}>
+          {SLOPE_WINDOWS.map(w => <option key={w} value={w}>{w.toLocaleString('pt-BR')} km</option>)}
+        </select>}
+        {selection ? <button className="icon" title="Limpar seleção" onClick={() => setSelection(null)}><X /></button>
+          : <span>{chartMode === 'slope' && slopeWindowKm <= 1
+            ? 'Janelas curtas são mais sensíveis a erros de elevação.'
+            : 'Arraste no gráfico para analisar um trecho'}</span>}
+      </>}
+      <button className="btn ml-auto" aria-pressed={chartMode === 'telemetry'}
+        title="Telemetria — estações fluviométricas da ANA"
+        onClick={() => st().setChartMode(chartMode === 'telemetry' ? 'elevation' : 'telemetry')}>
+        <RadioTower /><span>Telemetria</span>
+      </button>
+      <button className="icon" title="Recolher perfil" onClick={() => st().setChartOpen(false)}><ChevronDown /></button>
     </div>
     <div ref={ref} className="min-h-0 flex-1" />
   </>;

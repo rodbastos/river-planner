@@ -1,12 +1,15 @@
 """River Planner — Firebase Cloud Functions (Python).
 
 Endpoints:
-  sample_elevation  — callable; samples Copernicus DEM GLO-30 along a route.
+  sample_elevation    — callable; samples Copernicus DEM GLO-30 along a route.
+  telemetry_stations  — callable; estações telemétricas da ANA próximas à rota.
+  telemetry_series    — callable; série adotada (cota/vazão/chuva) das estações.
 """
 
 from firebase_admin import initialize_app
 from firebase_functions import https_fn
 
+import ana
 import dem
 
 initialize_app()
@@ -14,8 +17,7 @@ initialize_app()
 MAX_POINTS = 20_000
 
 
-@https_fn.on_call(timeout_sec=300, memory=512)
-def sample_elevation(req: https_fn.CallableRequest) -> dict:
+def _require_auth(req: https_fn.CallableRequest) -> None:
     if req.auth is None:
         raise https_fn.HttpsError(
             code=https_fn.FunctionsErrorCode.UNAUTHENTICATED,
@@ -27,6 +29,11 @@ def sample_elevation(req: https_fn.CallableRequest) -> dict:
             code=https_fn.FunctionsErrorCode.UNAUTHENTICATED,
             message="Anonymous sign-in is not allowed.",
         )
+
+
+@https_fn.on_call(timeout_sec=300, memory=512)
+def sample_elevation(req: https_fn.CallableRequest) -> dict:
+    _require_auth(req)
 
     coords = (req.data or {}).get("coords")
     if not isinstance(coords, list) or not coords:
@@ -88,3 +95,54 @@ def sample_elevation(req: https_fn.CallableRequest) -> dict:
         "tiles": dem.tiles_for_points(points),
         "source": "Copernicus DEM GLO-30",
     }
+
+
+@https_fn.on_call(timeout_sec=180, secrets=[ana.ANA_SENHA])
+def telemetry_stations(req: https_fn.CallableRequest) -> dict:
+    _require_auth(req)
+    coords = (req.data or {}).get("coords")
+    if not isinstance(coords, list) or len(coords) < 2:
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+            message="Expected {coords: [[lon, lat], ...]}",
+        )
+    try:
+        points = [(float(c[0]), float(c[1])) for c in coords]
+    except (TypeError, ValueError, IndexError):
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+            message="Each coordinate must be [lon, lat].",
+        )
+    try:
+        return {"stations": ana.stations_for_route(points)}
+    except Exception as e:
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INTERNAL,
+            message=f"Falha ao consultar a ANA: {e}",
+        )
+
+
+@https_fn.on_call(timeout_sec=120, secrets=[ana.ANA_SENHA])
+def telemetry_series(req: https_fn.CallableRequest) -> dict:
+    _require_auth(req)
+    data = req.data or {}
+    codes = data.get("codes")
+    rng = data.get("range", "DIAS_7")
+    if (not isinstance(codes, list) or not codes or len(codes) > 10
+            or not all(isinstance(c, str) and c.isdigit() for c in codes)):
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+            message="Expected {codes: ['<codigo>', ...]} (até 10).",
+        )
+    try:
+        return {"series": ana.adopted_series(codes, rng)}
+    except ValueError as e:
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+            message=str(e),
+        )
+    except Exception as e:
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INTERNAL,
+            message=f"Falha ao consultar a ANA: {e}",
+        )

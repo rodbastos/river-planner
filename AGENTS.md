@@ -18,6 +18,11 @@ cp .env.example .env.local   # preencher chaves (já preenchido localmente)
 # functions (Windows git-bash)
 cd functions && python -m venv .venv
 .venv/Scripts/python -m pip install -r requirements.txt
+# credenciais da API HidroWebService da ANA (não versionadas; já criadas localmente):
+#   functions/.env       → ANA_ID=<CNPJ/CPF>
+#   functions/.env.local → ANA_SENHA=<senha>
+# em produção ANA_SENHA é secret do Secret Manager:
+#   firebase functions:secrets:set ANA_SENHA   (uma vez; já criado em river-planner)
 ```
 
 ## Comandos
@@ -61,6 +66,15 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   particiona a rota em trechos contíguos de `slopeWindowKm` km (mesma janela do gráfico; resto < metade
   funde no último) e `slopeFeatures` fatia a geometria original por trecho mantendo os vértices,
   com `band` 0–4. Escala absoluta fixa (0,5/1/2/5 m/km) ou relativa (frações 20–80% do máximo do rio).
+- **Telemetria ANA**: modo `telemetry` do painel inferior (botão no canto superior direito da
+  TopBar e do `chart-tools`), ocupa o lugar do módulo de declividade. Callables
+  `telemetry_stations` (coords da rota → estações telemétricas ordenadas por distância; o
+  inventário `HidroInventarioEstacoes` exige filtro de UF — `functions/ana.py` escolhe as UFs
+  pela bbox da rota e cacheia por UF em memória) e `telemetry_series` (`SerieTelemetricaAdotada/v2`,
+  cota cm / vazão m³/s / chuva mm, intervalos DIAS_2–30). Credenciais via `params` (`ANA_ID`
+  StringParam com default; `ANA_SENHA` SecretParam). Token OAUth de 60 min cacheado com refresh
+  em 401. Estações aparecem no mapa (source `telemetry`, círculos roxos; clique seleciona e abre o
+  painel) e a série plota cota+vazão (eixo duplo) com hietograma invertido de chuva.
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
 - **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
   'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique

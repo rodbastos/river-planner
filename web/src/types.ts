@@ -54,6 +54,38 @@ export interface Waypoint {
 
 export const WAYPOINT_DEFAULT_COLOR = '#f59e0b';
 
+export type ChartMode = 'elevation' | 'slope' | 'telemetry';
+
+/** Estação telemétrica da ANA (inventário Hidro) próxima à rota. */
+export interface TelemetryStation {
+  code: string;
+  name: string;
+  river: string;
+  /** 'Fluviometrica' | 'Pluviometrica' */
+  kind: string;
+  uf: string;
+  municipality: string;
+  point: LonLat;
+  /** Distância da estação ao ponto mais próximo da rota, em km. */
+  distKm: number;
+  /** Posição ao longo da rota do ponto mais próximo da estação, em km. */
+  routeKm: number;
+  operating: boolean;
+  drainageKm2: number | null;
+}
+
+/** Amostra da série telemétrica adotada (típica: a cada 15 min). */
+export interface TelemetrySample {
+  /** 'YYYY-MM-DD HH:MM' no horário da estação. */
+  t: string;
+  /** Cota adotada em cm. */
+  cota: number | null;
+  /** Vazão adotada em m³/s. */
+  vazao: number | null;
+  /** Chuva adotada em mm. */
+  chuva: number | null;
+}
+
 export interface RouteMetrics {
   lengthKm: number;
   dropM: number;

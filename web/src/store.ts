@@ -10,7 +10,7 @@ import { refineNewRoute } from './lib/refine';
 import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
   SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
-import type { BreakSide, ElevationProfile, LonLat, RouteData, TrackImport, Waypoint } from './types';
+import type { BreakSide, ChartMode, ElevationProfile, LonLat, RouteData, TelemetrySample, TelemetryStation, TrackImport, Waypoint } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
 const VIEW_KEY = 'river-planner:view:v1';
@@ -130,8 +130,16 @@ interface AppState extends ReturnType<typeof loadLayers> {
   profileError: string | null;
   hoverKm: number | null;
   selection: [number, number] | null;
-  chartMode: 'elevation' | 'slope';
+  chartMode: ChartMode;
   chartOpen: boolean;
+  telemetryStations: TelemetryStation[] | null;
+  telemetryLoading: boolean;
+  telemetryError: string | null;
+  stationCode: string | null;
+  telemetryDays: number;
+  telemetrySeries: TelemetrySample[] | null;
+  seriesLoading: boolean;
+  seriesError: string | null;
   sidebarOpen: boolean;
   picking: 'putIn' | 'takeOut' | 'waypoint' | null;
   mapTarget: { point: LonLat; seq: number } | null;
@@ -153,8 +161,12 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setSlopeLayer: (v: boolean) => void;
   setSlopeScale: (v: SlopeScale) => void;
   setShowLabels: (v: boolean) => void;
-  setChartMode: (v: 'elevation' | 'slope') => void;
+  setChartMode: (v: ChartMode) => void;
   setChartOpen: (v: boolean) => void;
+  fetchStations: () => Promise<void>;
+  selectStation: (code: string | null) => void;
+  setTelemetryDays: (d: number) => void;
+  fetchTelemetry: () => Promise<void>;
   setSidebarOpen: (v: boolean) => void;
   setRoute: (r: RouteData | null) => void;
   setPutIn: (v: LonLat | null) => void;
@@ -171,6 +183,9 @@ interface AppState extends ReturnType<typeof loadLayers> {
 }
 
 const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: null, routingError: null, pendingRoute: null, osmNotice: null };
+const telemetryReset = { telemetryStations: null, telemetryLoading: false, telemetryError: null,
+  stationCode: null, telemetrySeries: null, seriesLoading: false, seriesError: null };
+const seriesCache = new Map<string, TelemetrySample[]>();
 let request = 0;
 let refinement: AbortController | undefined;
 function nextRequest() {
@@ -194,6 +209,8 @@ export const useStore = create<AppState>((set, get) => ({
   profileError: null,
   hoverKm: null,
   selection: null,
+  ...telemetryReset,
+  telemetryDays: 7,
   ...loadLayers(),
   chartMode: 'elevation',
   chartOpen: true,
@@ -206,10 +223,67 @@ export const useStore = create<AppState>((set, get) => ({
   setSlopeLayer: (v) => set({ slopeLayer: v }),
   setSlopeScale: (v) => set({ slopeScale: v }),
   setShowLabels: (v) => set({ showLabels: v }),
-  setChartMode: (v) => set({ chartMode: v }),
+  setChartMode: (v) => {
+    set({ chartMode: v });
+    if (v === 'telemetry' && !get().telemetryStations && !get().telemetryLoading) {
+      void get().fetchStations();
+    }
+  },
   setChartOpen: (v) => set({ chartOpen: v }),
   setSidebarOpen: (v) => set({ sidebarOpen: v }),
-  setRoute: (r) => set({ route: r, profile: null, selection: null }),
+  setRoute: (r) => set({ route: r, profile: null, selection: null, ...telemetryReset }),
+  fetchStations: async () => {
+    const { route } = get();
+    if (!route) { set({ telemetryError: 'Trace uma rota para buscar estações.' }); return; }
+    if (!fns) { set({ telemetryError: 'Firebase não configurado — sem acesso à telemetria.' }); return; }
+    set({ telemetryLoading: true, telemetryError: null });
+    try {
+      const call = httpsCallable<{ coords: LonLat[] }, { stations: TelemetryStation[] }>(
+        fns, 'telemetry_stations', { timeout: 180_000 });
+      const res = await call({ coords: route.line.geometry.coordinates as LonLat[] });
+      if (get().route !== route) return;
+      const stations = res.data.stations ?? [];
+      set({ telemetryStations: stations, telemetryLoading: false,
+        telemetryError: stations.length ? null : 'Nenhuma estação telemétrica a menos de 200 km da rota.' });
+      const first = stations.find(s => s.operating && s.kind === 'Fluviometrica') ?? stations[0];
+      if (first) get().selectStation(first.code);
+    } catch (e) {
+      if (get().route !== route) return;
+      set({ telemetryLoading: false,
+        telemetryError: e instanceof Error && 'code' in e && e.code === 'functions/unauthenticated'
+          ? 'Entre com o Google para consultar a telemetria.'
+          : 'Não foi possível consultar as estações da ANA.' });
+    }
+  },
+  selectStation: (code) => {
+    set({ stationCode: code, telemetrySeries: null, seriesError: null });
+    if (code) void get().fetchTelemetry();
+  },
+  setTelemetryDays: (d) => {
+    set({ telemetryDays: d });
+    void get().fetchTelemetry();
+  },
+  fetchTelemetry: async () => {
+    const { stationCode: code, telemetryDays } = get();
+    if (!code || !fns) return;
+    const key = `${code}:${telemetryDays}`;
+    const cached = seriesCache.get(key);
+    if (cached) { set({ telemetrySeries: cached, seriesLoading: false }); return; }
+    set({ seriesLoading: true, seriesError: null });
+    try {
+      const call = httpsCallable<{ codes: string[]; range: string },
+        { series: Record<string, TelemetrySample[]> }>(fns, 'telemetry_series', { timeout: 120_000 });
+      const res = await call({ codes: [code], range: `DIAS_${telemetryDays}` });
+      if (get().stationCode !== code || get().telemetryDays !== telemetryDays) return;
+      const pts = res.data.series?.[code] ?? [];
+      seriesCache.set(key, pts);
+      set({ telemetrySeries: pts, seriesLoading: false });
+    } catch {
+      if (get().stationCode === code) {
+        set({ seriesLoading: false, seriesError: 'Não foi possível obter a série da estação.' });
+      }
+    }
+  },
   setPutIn: (v) => get().setPoints(v, get().takeOut),
   setTakeOut: (v) => get().setPoints(get().putIn, v),
   setPoints: (putIn, takeOut) => {
@@ -409,6 +483,19 @@ useStore.subscribe((state, prev) => {
     }));
   } catch {
     // Keep the controls usable when browser storage is blocked or full.
+  }
+});
+
+// As estações pertencem à geometria da rota: troca de rota reseta e, se o painel
+// de telemetria estiver aberto, já dispara a nova busca.
+useStore.subscribe((state, prev) => {
+  if (state.route === prev.route) return;
+  if (state.telemetryStations || state.stationCode || state.telemetrySeries
+      || state.telemetryError || state.seriesError) {
+    useStore.setState(telemetryReset);
+  }
+  if (state.route && state.chartMode === 'telemetry' && !state.telemetryLoading) {
+    void state.fetchStations();
   }
 });
 

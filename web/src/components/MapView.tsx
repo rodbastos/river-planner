@@ -53,6 +53,8 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   map.addSource('points', { type: 'geojson', data: EMPTY });
   map.addSource('hoverpt', { type: 'geojson', data: EMPTY });
   map.addSource('kmmarks', { type: 'geojson', data: EMPTY });
+  map.addSource('telemetry', { type: 'geojson', data: EMPTY,
+    attribution: 'Telemetria: ANA · Hidro' });
 
   map.addLayer({ id: 'others', type: 'line', source: 'others',
     paint: { 'line-color': '#94a3b8', 'line-width': 2, 'line-dasharray': [2, 2] } });
@@ -104,6 +106,14 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   map.addLayer({ id: 'hoverpt', type: 'circle', source: 'hoverpt',
     paint: { 'circle-radius': 6, 'circle-color': '#f472b6',
       'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+  map.addLayer({ id: 'telemetry', type: 'circle', source: 'telemetry',
+    paint: { 'circle-radius': ['case', ['get', 'sel'], 8, 5.5],
+      'circle-color': ['case', ['get', 'sel'], '#f0abfc', '#c084fc'],
+      'circle-stroke-color': '#fff', 'circle-stroke-width': 1.8 } });
+  map.addLayer({ id: 'telemetry-labels', type: 'symbol', source: 'telemetry',
+    layout: { 'text-field': ['get', 'label'], 'text-size': 11, 'text-max-width': 10,
+      'text-offset': [0, 1.4], 'text-anchor': 'top', 'text-optional': true },
+    paint: { 'text-color': '#f5d0fe', 'text-halo-color': '#1f1530', 'text-halo-width': 1.2 } });
 }
 
 export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<maplibregl.Map | null> }) {
@@ -183,7 +193,15 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       } else {
         src('kmmarks')?.setData(EMPTY);
       }
+      applyTelemetry();
       applySlope();
+    };
+    const applyTelemetry = () => {
+      const st = useStore.getState();
+      (map.getSource('telemetry') as maplibregl.GeoJSONSource | undefined)?.setData(
+        featureCollection((st.telemetryStations ?? []).map(s => tpoint(s.point, {
+          code: s.code, sel: s.code === st.stationCode, label: s.name, river: s.river,
+        }))));
     };
     map.on('style.load', () => {
       addAnalysisLayers(map, styleKey.current);
@@ -206,6 +224,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       }
       if (s.profile !== prev.profile || s.slopeLayer !== prev.slopeLayer ||
           s.slopeScale !== prev.slopeScale || s.slopeWindowKm !== prev.slopeWindowKm) applySlope();
+      if (s.telemetryStations !== prev.telemetryStations || s.stationCode !== prev.stationCode) applyTelemetry();
     });
     map.on('click', e => {
       setLayers(false);
@@ -217,6 +236,14 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         else if (target === 'takeOut') st.setTakeOut(point);
         else st.addWaypoint(point);
         if (target !== 'waypoint' && window.matchMedia('(max-width: 760px)').matches) st.setSidebarOpen(true);
+        return;
+      }
+      const tel = map.getLayer('telemetry') &&
+        map.queryRenderedFeatures(e.point, { layers: ['telemetry'] })[0]?.properties?.code;
+      if (tel) {
+        st.setChartMode('telemetry');
+        st.setChartOpen(true);
+        st.selectStation(tel);
         return;
       }
       const hit = map.getLayer('points') && map.queryRenderedFeatures(e.point, { layers: ['points'] })
@@ -241,9 +268,11 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     map.on('mousemove', (e) => {
       readout(e.lngLat.wrap());
       const st = useStore.getState();
-      const overMarker = !st.picking && !!map.getLayer('points') &&
-        map.queryRenderedFeatures(e.point, { layers: ['points'] })
-          .some(f => f.properties?.role === 'waypoint');
+      const overMarker = !st.picking && (
+        (!!map.getLayer('points') && map.queryRenderedFeatures(e.point, { layers: ['points'] })
+          .some(f => f.properties?.role === 'waypoint')) ||
+        (!!map.getLayer('telemetry') &&
+          map.queryRenderedFeatures(e.point, { layers: ['telemetry'] }).length > 0));
       map.getCanvas().style.cursor = overMarker ? 'pointer' : '';
       if (!st.route) return;
       const np = nearestPointOnLine(
