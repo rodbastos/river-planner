@@ -207,6 +207,14 @@ dl > div:first-child dd { color: var(--river); }
 .toast { bottom: 88px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 12px 18px; width: max-content; max-width: 90%; overflow-wrap: anywhere; }
 .chart { height: clamp(200px, 31dvh, 370px); flex: none; }
 .chart-tools { padding: 10px 16px 0; flex-wrap: wrap; }
+.info-wrap { position: relative; display: inline-flex; }
+.telemetry-info {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 6; width: 310px;
+  padding: 10px 12px; font-size: 12px; font-weight: 400; line-height: 1.55;
+  color: var(--muted); background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: 0 8px 24px #0009; cursor: pointer;
+}
+.telemetry-info b { color: var(--ink); }
 @media (prefers-reduced-motion: no-preference) {
   .sidebar:not([hidden]), .chart, .layer-panel { animation: reveal .24s ease-out; }
   @keyframes reveal { from { opacity: .3; transform: translateY(6px); } }

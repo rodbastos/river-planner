@@ -354,7 +354,7 @@ def _station_inv(code: str) -> dict:
 
 
 def _conv_history(code: str, path: str, prefix: str, first_year: int) -> dict:
-    """{(ano, mês): [valores diários]} da série convencional (janelas anuais)."""
+    """{(ano, mês, dia): valor} da série convencional (janelas anuais)."""
     years = list(range(max(first_year, 1950), date.today().year + 1))
 
     def fetch(y: int) -> list[dict]:
@@ -368,18 +368,18 @@ def _conv_history(code: str, path: str, prefix: str, first_year: int) -> dict:
         except Exception:
             return []
 
-    out: dict[tuple[int, int], list[float]] = {}
+    out: dict[tuple[int, int, int], float] = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
         for items in pool.map(fetch, years):
             for it in items:
                 dh = it.get("Data_Hora_Dado") or ""
                 if len(dh) < 7:
                     continue
-                key = (int(dh[:4]), int(dh[5:7]))
+                y, m = int(dh[:4]), int(dh[5:7])
                 for dd in range(1, 32):
                     v = _num(it.get(f"{prefix}_{dd:02d}"))
                     if v is not None:
-                        out.setdefault(key, []).append(v)
+                        out[(y, m, dd)] = v
     return out
 
 
@@ -392,21 +392,46 @@ def _pct(vals: list[float], p: float) -> float | None:
     return round(s[f] + (s[c] - s[f]) * (k - f), 2)
 
 
+DOY_WINDOW = 15  # ±15 dias em torno de cada dia do ano (~1 mês) suaviza a banda
+
+
 def _climatology(hist: dict, monthly_total: bool) -> dict:
-    """Mediana e P10/P90 por mês do ano. monthly_total (chuva): agrega o
-    total mensal de cada ano antes dos percentis; senão usa valores diários."""
-    by_month: list[list[float]] = [[] for _ in range(12)]
-    for (y, m), vals in hist.items():
-        if monthly_total:
-            by_month[m - 1].append(sum(vals))
-        else:
-            by_month[m - 1].extend(vals)
-    return {
-        "median": [_pct(v, 0.5) for v in by_month],
-        "p10": [_pct(v, 0.1) for v in by_month],
-        "p90": [_pct(v, 0.9) for v in by_month],
-        "years": len({y for y, _ in hist}),
-    }
+    """Mediana e P10/P90. Sem monthly_total: por dia do ano (365 buckets; cada
+    dia agrega ±15 dias vizinhos de todos os anos — diário sem o ruído).
+    Chuva: total mensal de cada ano (12 buckets) — a métrica certa para precip."""
+    if monthly_total:
+        # total mensal de cada ano → percentis entre anos, por mês do ano
+        by_month: list[list[float]] = [[] for _ in range(12)]
+        totals: dict[tuple[int, int], float] = {}
+        for (y, m, _d), v in hist.items():
+            totals[(y, m)] = totals.get((y, m), 0.0) + v
+        for (y, m), s in totals.items():
+            by_month[m - 1].append(s)
+        return {
+            "median": [_pct(v, 0.5) for v in by_month],
+            "p10": [_pct(v, 0.1) for v in by_month],
+            "p90": [_pct(v, 0.9) for v in by_month],
+            "years": len({y for y, _, _ in hist}),
+        }
+
+    daily: dict[int, list[float]] = {}
+    for (y, m, d), v in hist.items():
+        try:
+            doy = date(y, m, d).timetuple().tm_yday
+        except ValueError:
+            continue
+        if doy > 59:  # 29/2 soma no bucket de 28/2 → 365 dias climatológicos
+            doy -= 1
+        daily.setdefault(doy, []).append(v)
+    out = {"median": [], "p10": [], "p90": []}
+    for d in range(1, 366):
+        vals = [v for w in range(d - DOY_WINDOW, d + DOY_WINDOW + 1)
+                for v in daily.get(((w - 1) % 365) + 1, [])]
+        out["median"].append(_pct(vals, 0.5))
+        out["p10"].append(_pct(vals, 0.1))
+        out["p90"].append(_pct(vals, 0.9))
+    out["years"] = len({y for y, _, _ in hist})
+    return out
 
 
 def station_stats(code: str) -> dict:
@@ -419,12 +444,14 @@ def station_stats(code: str) -> dict:
     root = _db().collection("telemetry_cache").document(code)
     stats = (root.get().to_dict() or {}).get("stats") or {}
     computed = stats.get("computedAt")
-    if computed and (datetime.now() - datetime.fromisoformat(computed)).days < 365:
+    if (stats.get("version") == 2 and computed
+            and (datetime.now() - datetime.fromisoformat(computed)).days < 365):
         return stats
 
     inv = _station_inv(code)
     kinds = ["chuva"] if inv.get("Tipo_Estacao") == "Pluviometrica" else ["vazao", "cota"]
-    out = {"computedAt": datetime.now().isoformat(timespec="seconds"), "vars": {}}
+    out = {"version": 2,
+           "computedAt": datetime.now().isoformat(timespec="seconds"), "vars": {}}
     for kind in kinds:
         path, prefix, period_field = CONV[kind]
         ini = (inv.get(period_field) or "1950")[:4]

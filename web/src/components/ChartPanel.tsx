@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts';
-import { ChevronDown, RadioTower, X, ZoomOut } from 'lucide-react';
+import { ChevronDown, Info, RadioTower, X, ZoomOut } from 'lucide-react';
 import { SLOPE_WINDOWS, useStore } from '../store';
 import { slopeQuality, slopeWindows } from '../lib/geo';
 
@@ -28,6 +28,7 @@ export default function ChartPanel() {
   const stationCode = useStore(s => s.stationCode);
   const telemetryRange = useStore(s => s.telemetryRange);
   const [zoomed, setZoomed] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
   const telemetrySeries = useStore(s => s.telemetrySeries);
   const telemetryStats = useStore(s => s.telemetryStats);
   const seriesLoading = useStore(s => s.seriesLoading);
@@ -97,7 +98,7 @@ export default function ChartPanel() {
           : next ? (ts(next.t) - ts(p.t)) / 3_600_000 : 0;
         return [ts(p.t), dt > 0 ? p.chuva / dt : p.chuva];
       });
-      // Climatologia: segmentos por mês do ano (mediana + banda P10–P90).
+      // Climatologia: arrays de 365 posições = 1 ponto/dia; 12 = segmentos por mês.
       const vars = telemetryStats?.vars;
       const tEnd = ts(telemetrySeries[telemetrySeries.length - 1].t);
       const months: { a: number; b: number; m: number }[] = [];
@@ -109,17 +110,34 @@ export default function ChartPanel() {
           b: new Date(f.getFullYear(), f.getMonth() + 1, 0, 23, 45).getTime(),
           m: f.getMonth() });
       }
-      const seg = (vals?: (number | null)[]) =>
-        months.flatMap(({ a, b, m }) => {
-          const v = vals?.[m];
-          return v == null ? [] : [[a, v], [b, v]];
-        });
+      const days: { t: number; doy: number }[] = [];
+      for (let d = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate());
+           d.getTime() <= tEnd;
+           d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+        const doy = Math.round((d.getTime() - new Date(d.getFullYear(), 0, 0).getTime()) / 86400000);
+        days.push({ t: d.getTime(), doy: Math.min(doy > 59 ? doy - 1 : doy, 365) });
+      }
+      const seg = (vals?: (number | null)[]) => vals?.length === 12
+        ? months.flatMap(({ a, b, m }) => {
+            const v = vals[m];
+            return v == null ? [] : [[a, v], [b, v]];
+          })
+        : days.flatMap(({ t, doy }) => {
+            const v = vals?.[doy - 1];
+            return v == null ? [] : [[t, v]];
+          });
       const bandSeg = (s?: { p10: (number | null)[]; p90: (number | null)[] }) =>
-        months.flatMap(({ a, b, m }) => {
-          const lo = s?.p10[m], hi = s?.p90[m];
-          return lo == null || hi == null ? []
-            : [{ value: [a, hi - lo], band: [lo, hi] }, { value: [b, hi - lo], band: [lo, hi] }];
-        });
+        s?.p10.length === 12
+          ? months.flatMap(({ a, b, m }) => {
+              const lo = s.p10[m], hi = s.p90[m];
+              return lo == null || hi == null ? []
+                : [{ value: [a, hi - lo], band: [lo, hi] }, { value: [b, hi - lo], band: [lo, hi] }];
+            })
+          : days.flatMap(({ t, doy }) => {
+              const lo = s?.p10[doy - 1], hi = s?.p90[doy - 1];
+              return lo == null || hi == null ? []
+                : [{ value: [t, hi - lo], band: [lo, hi] }];
+            });
       const statsSeries: any[] = [];
       for (const [k, label, axis, color] of [
         ['cota', 'Cota', 0, '#38bdf8'], ['vazao', 'Vazão', 1, '#52e2c0']] as const) {
@@ -180,7 +198,7 @@ export default function ChartPanel() {
               });
               return `${head}<br/>${rows.join('<br/>')}`;
             } },
-          legend: { top: 2, textStyle: { color: '#b4c7d0' },
+          legend: { top: 2, type: 'scroll', textStyle: { color: '#b4c7d0' },
             data: allSeries.map(s => s.name).filter(n => !n.startsWith('__')) },
           dataZoom: [{ type: 'inside', xAxisIndex: 0, moveOnMouseMove: false }],
           brush: { toolbox: [], xAxisIndex: 0,
@@ -294,6 +312,21 @@ export default function ChartPanel() {
         {zoomed && <button className="icon" title="Zoom para o período inteiro"
           onClick={() => chartRef.current?.dispatchAction({ type: 'dataZoom', start: 0, end: 100 })}>
           <ZoomOut /></button>}
+        <div className="info-wrap">
+          <button className="icon" title="Como ler este gráfico" aria-expanded={showInfo}
+            onClick={() => setShowInfo(v => !v)}><Info /></button>
+          {showInfo && <div className="telemetry-info" onClick={() => setShowInfo(false)}>
+            <b>Legenda</b> — clique num item da legenda para mostrar ou esconder aquela série.
+            <br /><b>Zoom</b> — arraste sobre o gráfico para ampliar um período; a roda
+            aproxima/afasta e ⤺ volta ao período inteiro.
+            <br /><b>Mediana</b> (tracejado) — valor típico do mês na estação: em metade dos
+            {telemetryStats?.vars?.vazao?.years ?? telemetryStats?.vars?.cota?.years
+              ? ` ~${telemetryStats?.vars?.vazao?.years ?? telemetryStats?.vars?.cota?.years} anos de histórico`
+              : ' anos de histórico'} o valor ficou acima, em metade abaixo.
+            <br /><b>P10–P90</b> (faixa sombreada) — em 80% dos anos o valor ficou dentro
+            da faixa. Acima dela = anormalmente alto para a época; abaixo = anormalmente baixo.
+          </div>}
+        </div>
         <span>{stationsLoading ? 'Buscando estações na ANA…'
           : seriesLoading ? 'Carregando série…'
           : stationsError ?? seriesError
