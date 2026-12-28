@@ -1,11 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts';
-import { ChevronDown, RadioTower, X } from 'lucide-react';
+import { ChevronDown, RadioTower, X, ZoomOut } from 'lucide-react';
 import { SLOPE_WINDOWS, useStore } from '../store';
 import { slopeQuality, slopeWindows } from '../lib/geo';
 
 const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
-const TELEMETRY_DAYS = [2, 7, 14, 21, 30];
+const TELEMETRY_RANGES = [
+  ['DIAS_7', '7 dias'], ['DIAS_14', '14 dias'], ['DIAS_30', '30 dias'],
+  ['MESES_12', '12 meses'],
+] as const;
 const ts = (t: string) => new Date(t.replace(' ', 'T')).getTime();
 
 export default function ChartPanel() {
@@ -23,7 +26,8 @@ export default function ChartPanel() {
   const stationsLoading = useStore(s => s.telemetryLoading);
   const stationsError = useStore(s => s.telemetryError);
   const stationCode = useStore(s => s.stationCode);
-  const telemetryDays = useStore(s => s.telemetryDays);
+  const telemetryRange = useStore(s => s.telemetryRange);
+  const [zoomed, setZoomed] = useState(false);
   const telemetrySeries = useStore(s => s.telemetrySeries);
   const seriesLoading = useStore(s => s.seriesLoading);
   const seriesError = useStore(s => s.seriesError);
@@ -41,6 +45,10 @@ export default function ChartPanel() {
       if (typeof v === 'number') setHoverKm(v);
     });
     chart.on('globalout', () => setHoverKm(null));
+    chart.on('datazoom', () => {
+      const dz = (chart.getOption() as any).dataZoom?.[0];
+      setZoomed(dz ? (dz.start ?? 0) > 0.5 || (dz.end ?? 100) < 99.5 : false);
+    });
     chart.on('brushEnd', (params: any) => {
       if (st().chartMode === 'telemetry') return;
       const area = params.areas?.[0];
@@ -72,46 +80,54 @@ export default function ChartPanel() {
       if (!telemetrySeries?.length) { chart.clear(); return; }
       const tdata = (key: 'cota' | 'vazao' | 'chuva') =>
         telemetrySeries.map(p => [ts(p.t), p[key]]);
+      // A ANA reporta chuva acumulada no intervalo — converte para intensidade mm/h.
+      const chuvaMmH = telemetrySeries.map((p, i, arr) => {
+        if (p.chuva == null) return [ts(p.t), null];
+        const prev = arr[i - 1], next = arr[i + 1];
+        const dt = prev ? (ts(p.t) - ts(prev.t)) / 3_600_000
+          : next ? (ts(next.t) - ts(p.t)) / 3_600_000 : 0;
+        return [ts(p.t), dt > 0 ? p.chuva / dt : p.chuva];
+      });
       chart.setOption(
         {
           animation: false,
           textStyle: { color: '#b4c7d0', fontFamily: 'Manrope Variable' },
-          grid: [
-            { left: 56, right: 62, top: 40, height: '46%' },
-            { left: 56, right: 62, top: '70%', bottom: 32 },
-          ],
-          xAxis: [
-            { type: 'time', gridIndex: 0, axisLabel: { hideOverlap: true },
-              splitLine: { lineStyle: { color: '#243744' } } },
-            { type: 'time', gridIndex: 1, axisLabel: { hideOverlap: true },
-              splitLine: { show: false } },
-          ],
+          grid: { left: 56, right: 104, top: 40, bottom: 32 },
+          xAxis: { type: 'time', axisLabel: { hideOverlap: true },
+            splitLine: { lineStyle: { color: '#243744' } } },
           yAxis: [
-            { type: 'value', gridIndex: 0, name: 'cota (cm)', scale: true,
+            { type: 'value', name: 'cota (cm)', scale: true,
               splitLine: { lineStyle: { color: '#243744' } } },
-            { type: 'value', gridIndex: 0, name: 'm³/s', scale: true, position: 'right',
+            { type: 'value', name: 'm³/s', scale: true, position: 'right',
               splitLine: { show: false } },
-            { type: 'value', gridIndex: 1, name: 'mm', scale: true, inverse: true,
-              splitLine: { show: false } },
+            // Barras de chuva penduradas no topo (~1/3 da altura), como hietograma.
+            { type: 'value', name: 'mm/h', position: 'right', offset: 52, min: 0,
+              inverse: true, splitLine: { show: false },
+              max: (v: { max: number }) => Math.max(v.max, 1) * 3 },
           ],
-          axisPointer: { link: [{ xAxisIndex: 'all' }] },
+          axisPointer: { snap: true },
           tooltip: { trigger: 'axis', confine: true, backgroundColor: '#132632', textStyle: { color: '#fff' },
             valueFormatter: (v: number) => v == null ? 'Sem dado'
               : v.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) },
           legend: { top: 2, textStyle: { color: '#b4c7d0' } },
+          dataZoom: [{ type: 'inside', xAxisIndex: 0, moveOnMouseMove: false }],
+          toolbox: { show: false, feature: { dataZoom: { yAxisIndex: 'none' } } },
           series: [
             { name: 'Cota (cm)', type: 'line', showSymbol: false, connectNulls: true,
-              xAxisIndex: 0, yAxisIndex: 0, data: tdata('cota'),
+              yAxisIndex: 0, data: tdata('cota'), sampling: 'lttb',
               lineStyle: { width: 2, color: '#38bdf8' }, itemStyle: { color: '#38bdf8' } },
             { name: 'Vazão (m³/s)', type: 'line', showSymbol: false, connectNulls: true,
-              xAxisIndex: 0, yAxisIndex: 1, data: tdata('vazao'),
+              yAxisIndex: 1, data: tdata('vazao'), sampling: 'lttb',
               lineStyle: { width: 1.5, color: '#52e2c0' }, itemStyle: { color: '#52e2c0' } },
-            { name: 'Chuva (mm)', type: 'bar', xAxisIndex: 1, yAxisIndex: 2,
-              data: tdata('chuva'), itemStyle: { color: '#a78bfa' } },
+            { name: 'Chuva (mm/h)', type: 'bar', yAxisIndex: 2, barWidth: 5, sampling: 'max',
+              data: chuvaMmH, itemStyle: { color: '#a78bfa' } },
           ],
         },
         { notMerge: true }
       );
+      chart.dispatchAction({ type: 'takeGlobalCursor', key: 'dataZoomSelect',
+        dataZoomSelectActive: true });
+      setZoomed(false);
       return;
     }
     if (!profile) { chart.clear(); return; }
@@ -207,10 +223,13 @@ export default function ChartPanel() {
             {' · '}{fmt(s.distKm)} km{s.operating ? '' : ' (inativa)'}
           </option>)}
         </select>
-        <select aria-label="Período da série" value={telemetryDays}
-          onChange={e => st().setTelemetryDays(Number(e.target.value))}>
-          {TELEMETRY_DAYS.map(d => <option key={d} value={d}>{d} dias</option>)}
+        <select aria-label="Período da série" value={telemetryRange}
+          onChange={e => st().setTelemetryRange(e.target.value)}>
+          {TELEMETRY_RANGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select>
+        {zoomed && <button className="icon" title="Zoom para o período inteiro"
+          onClick={() => chartRef.current?.dispatchAction({ type: 'dataZoom', start: 0, end: 100 })}>
+          <ZoomOut /></button>}
         <span>{stationsLoading ? 'Buscando estações na ANA…'
           : seriesLoading ? 'Carregando série…'
           : stationsError ?? seriesError

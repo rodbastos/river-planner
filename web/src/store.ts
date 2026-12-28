@@ -136,7 +136,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   telemetryLoading: boolean;
   telemetryError: string | null;
   stationCode: string | null;
-  telemetryDays: number;
+  telemetryRange: string;
   telemetrySeries: TelemetrySample[] | null;
   seriesLoading: boolean;
   seriesError: string | null;
@@ -165,7 +165,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setChartOpen: (v: boolean) => void;
   fetchStations: () => Promise<void>;
   selectStation: (code: string | null) => void;
-  setTelemetryDays: (d: number) => void;
+  setTelemetryRange: (r: string) => void;
   fetchTelemetry: () => Promise<void>;
   setSidebarOpen: (v: boolean) => void;
   setRoute: (r: RouteData | null) => void;
@@ -210,7 +210,7 @@ export const useStore = create<AppState>((set, get) => ({
   hoverKm: null,
   selection: null,
   ...telemetryReset,
-  telemetryDays: 7,
+  telemetryRange: 'MESES_12',
   ...loadLayers(),
   chartMode: 'elevation',
   chartOpen: true,
@@ -259,22 +259,22 @@ export const useStore = create<AppState>((set, get) => ({
     set({ stationCode: code, telemetrySeries: null, seriesError: null });
     if (code) void get().fetchTelemetry();
   },
-  setTelemetryDays: (d) => {
-    set({ telemetryDays: d });
+  setTelemetryRange: (r) => {
+    set({ telemetryRange: r });
     void get().fetchTelemetry();
   },
   fetchTelemetry: async () => {
-    const { stationCode: code, telemetryDays } = get();
+    const { stationCode: code, telemetryRange } = get();
     if (!code || !fns) return;
-    const key = `${code}:${telemetryDays}`;
+    const key = `${code}:${telemetryRange}`;
     const cached = seriesCache.get(key);
     if (cached) { set({ telemetrySeries: cached, seriesLoading: false }); return; }
     set({ seriesLoading: true, seriesError: null });
     try {
       const call = httpsCallable<{ codes: string[]; range: string },
-        { series: Record<string, TelemetrySample[]> }>(fns, 'telemetry_series', { timeout: 120_000 });
-      const res = await call({ codes: [code], range: `DIAS_${telemetryDays}` });
-      if (get().stationCode !== code || get().telemetryDays !== telemetryDays) return;
+        { series: Record<string, TelemetrySample[]> }>(fns, 'telemetry_series', { timeout: 175_000 });
+      const res = await call({ codes: [code], range: telemetryRange });
+      if (get().stationCode !== code || get().telemetryRange !== telemetryRange) return;
       const pts = res.data.series?.[code] ?? [];
       seriesCache.set(key, pts);
       set({ telemetrySeries: pts, seriesLoading: false });

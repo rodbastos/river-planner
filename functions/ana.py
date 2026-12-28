@@ -4,7 +4,8 @@ Auth: OAUth/v1 com Identificador/Senha → token JWT válido por 60 min (cachead
 Inventário: HidroInventarioEstacoes/v1 exige um filtro — usamos Unidade Federativa,
 escolhida pela interseção do bbox da rota com os bboxes aproximados das UFs.
 Séries: HidroinfoanaSerieTelemetricaAdotada/v2 (até 10 estações por chamada,
-intervalos DIAS_2…DIAS_30).
+intervalos DIAS_2…DIAS_30). "Data de Busca (yyyy-MM-dd)" é a âncora final da
+janela — MESES_12 encadeia 13 janelas de 30 dias para cobrir um ano.
 """
 
 import json
@@ -13,6 +14,9 @@ import os
 import time
 import urllib.parse
 import urllib.request
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 
 from firebase_functions import params
 
@@ -45,6 +49,8 @@ UF_BOUNDS = {
 }
 
 RANGES = {"DIAS_2", "DIAS_7", "DIAS_14", "DIAS_21", "DIAS_30"}
+YEAR_RANGE = "MESES_12"
+YEAR_WINDOWS = 13  # 13 × DIAS_30 ≈ 390 dias → últimos ~12 meses
 MAX_STATION_DISTANCE_KM = 200.0
 MAX_STATIONS = 15
 
@@ -53,19 +59,25 @@ _token_exp = 0.0
 _inventory: dict[str, list[dict]] = {}
 
 
-def _request(path: str, query: dict[str, str] | None = None, retry: bool = True) -> dict:
+def _request(path: str, query: dict[str, str] | None = None,
+             retry_auth: bool = True, attempts: int = 3) -> dict:
     url = f"{BASE}/{path}"
     if query:
         url += "?" + urllib.parse.urlencode(query)
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {_token()}"})
-    try:
-        with urllib.request.urlopen(req, timeout=120) as res:
-            return json.loads(res.read())
-    except urllib.error.HTTPError as e:
-        if e.code == 401 and retry:
-            _refresh_token()
-            return _request(path, query, retry=False)
-        raise
+    for i in range(attempts):
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {_token()}"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as res:
+                return json.loads(res.read())
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and retry_auth:
+                _refresh_token()
+                retry_auth = False
+                continue
+            if e.code in (502, 503, 504) and i < attempts - 1:
+                time.sleep(2 * (i + 1))
+                continue
+            raise
 
 
 def _refresh_token() -> str:
@@ -165,29 +177,52 @@ def stations_for_route(coords: list[tuple[float, float]],
     return out[:limit]
 
 
-def adopted_series(codes: list[str], rng: str) -> dict[str, list[dict]]:
-    """Série telemétrica adotada (cota cm, vazão m³/s, chuva mm) por estação."""
-    if rng not in RANGES:
-        raise ValueError(f"Range inválido: {rng}")
-    if not codes or len(codes) > 10:
-        raise ValueError("Informe entre 1 e 10 estações.")
-    data = _request("HidroinfoanaSerieTelemetricaAdotada/v2", {
+def _series_window(codes: list[str], rng: str, end: date | None = None) -> list[dict]:
+    query = {
         "Codigos_Estacoes": ",".join(codes),
         "Tipo Filtro Data": "DATA_LEITURA",
         "Range Intervalo de busca": rng,
-    })
-    series: dict[str, list[dict]] = {c: [] for c in codes}
-    for item in data.get("items") or []:
+    }
+    if end:
+        query["Data de Busca (yyyy-MM-dd)"] = end.isoformat()
+    return _request("HidroinfoanaSerieTelemetricaAdotada/v2", query).get("items") or []
+
+
+def adopted_series(codes: list[str], rng: str) -> dict[str, list[dict]]:
+    """Série telemétrica adotada (cota cm, vazão m³/s, chuva mm) por estação."""
+    if not codes or len(codes) > 10:
+        raise ValueError("Informe entre 1 e 10 estações.")
+    if rng == YEAR_RANGE:
+        ends = [date.today() - timedelta(days=30 * i) for i in range(YEAR_WINDOWS)]
+
+        def fetch(end: date) -> list[dict]:
+            # Janela que falha após os retries vira lacuna na série, não erro total.
+            try:
+                return _series_window(codes, "DIAS_30", end)
+            except Exception:
+                return []
+
+        items: list[dict] = []
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for part in pool.map(fetch, ends):
+                items.extend(part)
+        cutoff = (date.today() - timedelta(days=365)).isoformat()
+        items = [i for i in items if (i.get("Data_Hora_Medicao") or "") >= cutoff]
+    elif rng in RANGES:
+        items = _series_window(codes, rng)
+    else:
+        raise ValueError(f"Range inválido: {rng}")
+
+    by_t: dict[str, dict[str, dict]] = {c: {} for c in codes}
+    for item in items:
         code = str(item.get("codigoestacao") or "")
         t = (item.get("Data_Hora_Medicao") or "").strip()
-        if code not in series or not t:
+        if code not in by_t or not t:
             continue
-        series[code].append({
+        by_t[code][t[:16]] = {
             "t": t[:16],
             "cota": _num(item.get("Cota_Adotada")),
             "vazao": _num(item.get("Vazao_Adotada")),
             "chuva": _num(item.get("Chuva_Adotada")),
-        })
-    for pts in series.values():
-        pts.sort(key=lambda p: p["t"])
-    return series
+        }
+    return {c: sorted(d.values(), key=lambda p: p["t"]) for c, d in by_t.items()}

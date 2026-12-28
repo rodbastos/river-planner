@@ -66,15 +66,24 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   particiona a rota em trechos contíguos de `slopeWindowKm` km (mesma janela do gráfico; resto < metade
   funde no último) e `slopeFeatures` fatia a geometria original por trecho mantendo os vértices,
   com `band` 0–4. Escala absoluta fixa (0,5/1/2/5 m/km) ou relativa (frações 20–80% do máximo do rio).
+  Os sources `slope`, `selection` e `upstream` usam `tolerance: 0` — o geojson-vt descarta do tile
+  LineStrings menores que ~29 km/2^z, e as fatias da rota (dezenas de metros) sumiam em zoom aberto.
 - **Telemetria ANA**: modo `telemetry` do painel inferior (botão no canto superior direito da
   TopBar e do `chart-tools`), ocupa o lugar do módulo de declividade. Callables
   `telemetry_stations` (coords da rota → estações telemétricas ordenadas por distância; o
   inventário `HidroInventarioEstacoes` exige filtro de UF — `functions/ana.py` escolhe as UFs
   pela bbox da rota e cacheia por UF em memória) e `telemetry_series` (`SerieTelemetricaAdotada/v2`,
-  cota cm / vazão m³/s / chuva mm, intervalos DIAS_2–30). Credenciais via `params` (`ANA_ID`
-  StringParam com default; `ANA_SENHA` SecretParam). Token OAUth de 60 min cacheado com refresh
-  em 401. Estações aparecem no mapa (source `telemetry`, círculos roxos; clique seleciona e abre o
-  painel) e a série plota cota+vazão (eixo duplo) com hietograma invertido de chuva.
+  cota cm / vazão m³/s / chuva mm acumulada no intervalo → convertida a mm/h no gráfico;
+  intervalos DIAS_7–30 e `MESES_12` = 13 janelas de 30 dias ancoradas em `Data de Busca
+  (yyyy-MM-dd)` — o nome literal do parâmetro inclui o sufixo — em threads paralelas com retry
+  de 5xx; janela que falha vira lacuna). Credenciais: `ANA_ID` via `os.environ` com fallback
+  no código (StringParam com default não resolve em deploy não-interativo) e `ANA_SENHA`
+  SecretParam. Token OAUth de 60 min cacheado com refresh em 401. Só a estação selecionada
+  aparece no mapa (source `telemetry`, `tolerance: 0`): marcador rosa com halo, nome sempre
+  visível e linha tracejada ao ponto mais próximo da rota com a distância. A série plota em
+  grid único: cota (eixo esq), vazão (eixo dir) e chuva mm/h em barras invertidas no topo
+  (3º eixo); arraste no gráfico dá zoom no período (dataZoomSelect + `inside` na roda) e um
+  botão restaura o período inteiro. Períodos: 7/14/30 dias e 12 meses (padrão).
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
 - **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
   'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique

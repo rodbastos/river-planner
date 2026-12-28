@@ -8,6 +8,7 @@ import { esriCaptureDate, getProvider, listProviders } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
 import type { LonLat } from '../types';
+import type { Feature } from 'geojson';
 
 const EMPTY = featureCollection([]);
 // Meandros do Juruá, próximo a Carauari (AM).
@@ -46,14 +47,17 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   map.addSource('snap', { type: 'geojson', data: EMPTY });
   map.addSource('route', { type: 'geojson', data: EMPTY,
     attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
-  map.addSource('upstream', { type: 'geojson', data: EMPTY });
-  map.addSource('slope', { type: 'geojson', data: EMPTY });
+  // tolerance: 0 — o geojson-vt descarta do tile qualquer LineString mais curta que
+  // tolerance/(2^z·extent) (~29 km/2^z com os defaults). Fatias da rota (trechos de
+  // declividade, seleção, upstream) têm dezenas de metros e sumiam em zoom aberto.
+  map.addSource('upstream', { type: 'geojson', data: EMPTY, tolerance: 0 });
+  map.addSource('slope', { type: 'geojson', data: EMPTY, tolerance: 0 });
   map.addSource('others', { type: 'geojson', data: EMPTY });
-  map.addSource('selection', { type: 'geojson', data: EMPTY });
+  map.addSource('selection', { type: 'geojson', data: EMPTY, tolerance: 0 });
   map.addSource('points', { type: 'geojson', data: EMPTY });
   map.addSource('hoverpt', { type: 'geojson', data: EMPTY });
   map.addSource('kmmarks', { type: 'geojson', data: EMPTY });
-  map.addSource('telemetry', { type: 'geojson', data: EMPTY,
+  map.addSource('telemetry', { type: 'geojson', data: EMPTY, tolerance: 0,
     attribution: 'Telemetria: ANA · Hidro' });
 
   map.addLayer({ id: 'others', type: 'line', source: 'others',
@@ -106,14 +110,29 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   map.addLayer({ id: 'hoverpt', type: 'circle', source: 'hoverpt',
     paint: { 'circle-radius': 6, 'circle-color': '#f472b6',
       'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+  // Ligação tracejada da estação selecionada ao ponto mais próximo da rota.
+  map.addLayer({ id: 'telemetry-link', type: 'line', source: 'telemetry',
+    filter: ['==', '$type', 'LineString'],
+    paint: { 'line-color': '#f0abfc', 'line-width': 2, 'line-dasharray': [2.5, 2],
+      'line-opacity': 0.9 } });
+  map.addLayer({ id: 'telemetry-link-label', type: 'symbol', source: 'telemetry',
+    filter: ['==', '$type', 'LineString'],
+    layout: { 'symbol-placement': 'line', 'text-field': ['get', 'label'], 'text-size': 12,
+      'text-font': ['Noto Sans Regular'] },
+    paint: { 'text-color': '#f5d0fe', 'text-halo-color': '#1f1530', 'text-halo-width': 1.4 } });
+  map.addLayer({ id: 'telemetry-sel', type: 'circle', source: 'telemetry',
+    filter: ['==', '$type', 'Point'],
+    paint: { 'circle-radius': 12, 'circle-color': 'rgba(0,0,0,0)',
+      'circle-stroke-color': '#f0abfc', 'circle-stroke-width': 2 } });
   map.addLayer({ id: 'telemetry', type: 'circle', source: 'telemetry',
-    paint: { 'circle-radius': ['case', ['get', 'sel'], 8, 5.5],
-      'circle-color': ['case', ['get', 'sel'], '#f0abfc', '#c084fc'],
+    filter: ['==', '$type', 'Point'],
+    paint: { 'circle-radius': 8, 'circle-color': '#f0abfc',
       'circle-stroke-color': '#fff', 'circle-stroke-width': 1.8 } });
   map.addLayer({ id: 'telemetry-labels', type: 'symbol', source: 'telemetry',
-    layout: { 'text-field': ['get', 'label'], 'text-size': 11, 'text-max-width': 10,
-      'text-offset': [0, 1.4], 'text-anchor': 'top', 'text-optional': true },
-    paint: { 'text-color': '#f5d0fe', 'text-halo-color': '#1f1530', 'text-halo-width': 1.2 } });
+    filter: ['==', '$type', 'Point'],
+    layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-max-width': 10,
+      'text-offset': [0, 1.6], 'text-anchor': 'top', 'text-allow-overlap': true },
+    paint: { 'text-color': '#f0abfc', 'text-halo-color': '#1f1530', 'text-halo-width': 1.4 } });
 }
 
 export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<maplibregl.Map | null> }) {
@@ -198,10 +217,17 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     };
     const applyTelemetry = () => {
       const st = useStore.getState();
-      (map.getSource('telemetry') as maplibregl.GeoJSONSource | undefined)?.setData(
-        featureCollection((st.telemetryStations ?? []).map(s => tpoint(s.point, {
-          code: s.code, sel: s.code === st.stationCode, label: s.name, river: s.river,
-        }))));
+      const feats: Feature[] = [];
+      const s = st.telemetryStations?.find(s => s.code === st.stationCode);
+      if (s) {
+        feats.push(tpoint(s.point, { code: s.code, sel: true, label: s.name }));
+        if (st.route) {
+          feats.push(lineString(
+            [s.point, pointAtKm(st.route.line, Math.min(s.routeKm, st.route.lengthKm))],
+            { label: `${s.distKm.toLocaleString('pt-BR')} km` }));
+        }
+      }
+      (map.getSource('telemetry') as maplibregl.GeoJSONSource | undefined)?.setData(featureCollection(feats));
     };
     map.on('style.load', () => {
       addAnalysisLayers(map, styleKey.current);

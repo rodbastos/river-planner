@@ -122,7 +122,7 @@ def telemetry_stations(req: https_fn.CallableRequest) -> dict:
         )
 
 
-@https_fn.on_call(timeout_sec=120, secrets=[ana.ANA_SENHA])
+@https_fn.on_call(timeout_sec=180, secrets=[ana.ANA_SENHA])
 def telemetry_series(req: https_fn.CallableRequest) -> dict:
     _require_auth(req)
     data = req.data or {}
