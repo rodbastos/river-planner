@@ -65,24 +65,26 @@ export const WAYPOINT_DEFAULT_COLOR = '#f59e0b';
 
 export type ChartMode = 'elevation' | 'slope' | 'telemetry' | 'images';
 
-/** Foto georreferenciada do Wikimedia Commons próxima a um marcador. */
-export interface CommonsImage {
-  pageId: number;
+/** Foto georreferenciada (Wikimedia Commons ou Google Places) próxima a um ponto. */
+export interface GeoPhoto {
+  /** 'commons:<pageid>' ou 'g:<photo-name>'. */
+  id: string;
+  source: 'commons' | 'places';
   /** Título limpo (sem "File:" nem extensão). */
   name: string;
-  /** Miniatura (~480 px) servida pelo upload.wikimedia.org. */
+  /** Miniatura (~480 px). */
   thumb: string;
-  /** Imagem original. */
+  /** Imagem em resolução maior. */
   url: string;
-  /** Página de descrição no Commons (atribuição/licença). */
+  /** Página da foto (Commons ou Google Maps). */
   page: string;
   /** Coordenada registrada no arquivo. */
   point: LonLat;
-  /** Marcador mais próximo da foto (atribuído na busca). */
+  /** Ponto mais próximo da foto (atribuído na busca). */
   wpid?: string;
-  /** Distância ao marcador mais próximo, em metros. */
+  /** Distância ao ponto mais próximo, em metros. */
   dist: number;
-  /** Data de captura (EXIF) ou de upload, 'YYYY-MM-DD'. */
+  /** Data de captura, 'YYYY-MM-DD' ou 'YYYY-MM'. */
   date?: string;
   artist?: string;
   license?: string;

@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { ChevronDown, ExternalLink, LocateFixed, MapPinPlus, RefreshCw, X } from 'lucide-react';
 import { useStore } from '../store';
 import { thumbAt } from '../lib/commons';
-import { WAYPOINT_DEFAULT_COLOR, type CommonsImage } from '../types';
+import { WAYPOINT_DEFAULT_COLOR, type GeoPhoto } from '../types';
 
 const RADII = [[500, '500 m'], [1000, '1 km'], [2000, '2 km'], [5000, '5 km'], [10000, '10 km']] as const;
 const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
 const distLabel = (m: number) => m >= 950 ? `${fmt(m / 1000)} km` : `${Math.round(m)} m`;
 const fmtDate = (iso: string) => iso.length === 4 ? iso
+  : iso.length === 7 ? `${iso.slice(5, 7)}/${iso.slice(0, 4)}`
   : `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
 export default function ImagesPanel() {
@@ -19,7 +20,7 @@ export default function ImagesPanel() {
   const error = useStore(s => s.imagesError);
   const radius = useStore(s => s.imageRadius);
   const filter = useStore(s => s.imageWaypointId);
-  const [sel, setSel] = useState<CommonsImage | null>(null);
+  const [sel, setSel] = useState<GeoPhoto | null>(null);
   const st = useStore.getState;
 
   useEffect(() => {
@@ -63,7 +64,7 @@ export default function ImagesPanel() {
       {!!photos.length && <div className="img-grid">
         {photos.map(p => {
           const m = p.wpid ? markers.get(p.wpid) : undefined;
-          return <div key={p.pageId} className="img-card">
+          return <div key={p.id} className="img-card">
             <button className="img-open" title={`${p.name} · ${m?.label ?? ''}`}
               onClick={() => setSel(p)}>
               <img src={p.thumb} alt={p.name} loading="lazy" />
@@ -72,7 +73,7 @@ export default function ImagesPanel() {
             </button>
             {m && <i className="img-badge" style={{ background: m.color }}>{m.label}</i>}
             <button className="img-hide" title="Ocultar esta foto"
-              onClick={() => st().hideImage(p.pageId)}><X /></button>
+              onClick={() => st().hideImage(p.id)}><X /></button>
           </div>;
         })}
       </div>}
@@ -83,7 +84,8 @@ export default function ImagesPanel() {
     </div>
     {sel && <div className="lightbox" onClick={() => setSel(null)}>
       <figure onClick={e => e.stopPropagation()}>
-        <img src={thumbAt(sel.thumb, 1280)} alt={sel.name} />
+        <img src={sel.source === 'commons' ? thumbAt(sel.thumb, 1280) : sel.url}
+          alt={sel.name} />
         <figcaption>
           <b>{sel.name}</b>
           <span>{[selMarker && `${distLabel(sel.dist)} de ${selMarker.label}`,
@@ -102,7 +104,7 @@ export default function ImagesPanel() {
             <button className="btn" onClick={() => { st().flyTo(sel.point); setSel(null); }}>
               <LocateFixed />Ver no mapa</button>
             <a className="btn" href={sel.page} target="_blank" rel="noopener noreferrer">
-              <ExternalLink />Wikimedia Commons</a>
+              <ExternalLink />{sel.source === 'commons' ? 'Wikimedia Commons' : 'Google Maps'}</a>
             <button className="icon" title="Fechar" onClick={() => setSel(null)}><X /></button>
           </div>
         </figcaption>

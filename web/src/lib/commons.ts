@@ -1,6 +1,6 @@
 import distance from '@turf/distance';
 import { point as tpoint } from '@turf/helpers';
-import type { CommonsImage, LonLat } from '../types';
+import type { GeoPhoto, LonLat } from '../types';
 
 const API = 'https://commons.wikimedia.org/w/api.php';
 const THUMB_WIDTH = 480;
@@ -68,7 +68,8 @@ export async function searchCommonsImages(center: LonLat, radiusM: number, limit
     const c = p.coordinates?.[0];
     if (!ii?.mime?.startsWith('image/') || !c) return [];
     return [{
-      pageId: p.pageid,
+      id: `commons:${p.pageid}`,
+      source: 'commons' as const,
       name: p.title.replace(/^File:/, '').replace(/\.[^.]+$/, '').replace(/_/g, ' '),
       thumb: ii.thumburl ?? ii.url,
       url: ii.url,
@@ -79,5 +80,5 @@ export async function searchCommonsImages(center: LonLat, radiusM: number, limit
       artist: strip(ii.extmetadata?.Artist?.value),
       license: strip(ii.extmetadata?.LicenseShortName?.value),
     }];
-  }).sort((a, b) => a.dist - b.dist) as CommonsImage[];
+  }).sort((a, b) => a.dist - b.dist) as GeoPhoto[];
 }

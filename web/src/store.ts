@@ -10,10 +10,11 @@ import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
 import { searchCommonsImages } from './lib/commons';
+import { searchPlacesPhotos, gmapsEnabled } from './lib/gmaps';
 import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
   SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
-import type { BreakSide, ChartMode, CommonsImage, ElevationProfile, ElevationSource, LonLat, RouteData, TelemetrySample, TelemetryStation, TelemetryStats, TrackImport, Waypoint } from './types';
+import type { BreakSide, ChartMode, ElevationProfile, ElevationSource, GeoPhoto, LonLat, RouteData, TelemetrySample, TelemetryStation, TelemetryStats, TrackImport, Waypoint } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
 const VIEW_KEY = 'river-planner:view:v1';
@@ -26,13 +27,14 @@ const ELEVATION_SOURCE_IDS: ElevationSource[] = ['COPERNICUS_GLO30', 'ALOS_AW3D3
 function loadHidden() {
   try {
     const v = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]');
-    return new Set<number>(Array.isArray(v) ? v.filter(n => typeof n === 'number') : []);
+    return new Set<string>((Array.isArray(v) ? v : [])
+      .filter(n => typeof n === 'string' || typeof n === 'number').map(String));
   } catch {
-    return new Set<number>();
+    return new Set<string>();
   }
 }
 
-function saveHidden(hidden: Set<number>) {
+function saveHidden(hidden: Set<string>) {
   try {
     localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden].slice(-300)));
   } catch { /* Keep the app usable when browser storage is blocked or full. */ }
@@ -171,15 +173,15 @@ interface AppState extends ReturnType<typeof loadLayers> {
   seriesLoading: boolean;
   seriesError: string | null;
   /** Fotos do Commons próximas aos marcadores; null = nunca buscado. */
-  images: CommonsImage[] | null;
+  images: GeoPhoto[] | null;
   imagesLoading: boolean;
   imagesError: string | null;
-  /** Raio da busca no Commons, em metros (máx. 10 km na API). */
+  /** Raio da busca, em metros (geosearch máx. 10 km). */
   imageRadius: number;
-  /** Filtro do painel: null = todos os marcadores. */
+  /** Filtro do painel: null = todos os pontos. */
   imageWaypointId: string | null;
-  /** Fotos ocultadas pelo usuário (pageIds), persistidas em localStorage. */
-  hiddenImages: Set<number>;
+  /** Fotos ocultadas pelo usuário (ids), persistidas em localStorage. */
+  hiddenImages: Set<string>;
   sidebarOpen: boolean;
   picking: 'putIn' | 'takeOut' | 'waypoint' | null;
   mapTarget: { point: LonLat; seq: number } | null;
@@ -219,7 +221,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setPutIn: (v: LonLat | null) => void;
   setTakeOut: (v: LonLat | null) => void;
   addWaypoint: (point: LonLat, init?: { note?: string; obs?: string; color?: string }) => void;
-  hideImage: (pageId: number) => void;
+  hideImage: (id: string) => void;
   updateWaypoint: (id: string, patch: Partial<Omit<Waypoint, 'id'>>) => void;
   removeWaypoint: (id: string) => void;
   flyTo: (point: LonLat) => void;
@@ -236,7 +238,7 @@ const telemetryReset = { telemetryStations: null, telemetryLoading: false, telem
   seriesLoading: false, seriesError: null };
 const seriesCache = new Map<string, TelemetrySample[]>();
 const statsCache = new Map<string, TelemetryStats>();
-const commonsCache = new Map<string, CommonsImage[]>();
+const commonsCache = new Map<string, GeoPhoto[]>();
 // Perfis por provider para a mesma geometria — alternar a fonte não repete a consulta.
 const profileCache = new WeakMap<Feature<LineString>, Map<ElevationSource, ElevationProfile>>();
 function cacheProfile(line: Feature<LineString>, source: ElevationSource, p: ElevationProfile) {
@@ -438,11 +440,11 @@ export const useStore = create<AppState>((set, get) => ({
       note: init?.note ?? '', color: init?.color ?? WAYPOINT_DEFAULT_COLOR,
       ...(init?.obs ? { obs: init.obs } : {}) }],
   }),
-  hideImage: (pageId) => {
-    const hiddenImages = new Set(get().hiddenImages).add(pageId);
+  hideImage: (id) => {
+    const hiddenImages = new Set(get().hiddenImages).add(id);
     saveHidden(hiddenImages);
     set({ hiddenImages,
-      images: get().images?.filter(p => p.pageId !== pageId) ?? null });
+      images: get().images?.filter(p => p.id !== id) ?? null });
   },
   updateWaypoint: (id, patch) => set({
     waypoints: get().waypoints.map((w) => w.id === id ? { ...w, ...patch } : w),
@@ -467,23 +469,29 @@ export const useStore = create<AppState>((set, get) => ({
     }
     const id = ++imagesReq;
     set({ imagesLoading: true, imagesError: null });
-    let failed = 0;
+    let failed = 0, gDenied = false;
     const lists = await Promise.all(centers.map(async (c) => {
-      const key = `${c.point[0]},${c.point[1]}|${imageRadius}`;
+      const key = `${c.point[0]},${c.point[1]}|${imageRadius}|${gmapsEnabled ? 1 : 0}`;
       try {
         let photos = !force && commonsCache.get(key);
         if (!photos) {
-          photos = await searchCommonsImages(c.point, imageRadius);
+          const [commons, gPhotos] = await Promise.all([
+            searchCommonsImages(c.point, imageRadius),
+            gmapsEnabled ? searchPlacesPhotos(c.point, imageRadius)
+              .catch(e => { gDenied ||= /inválid/.test((e as Error).message); return []; })
+              : Promise.resolve([] as GeoPhoto[]),
+          ]);
+          photos = [...gPhotos, ...commons];
           commonsCache.set(key, photos);
         }
         return photos;
       } catch { failed++; return []; }
     }));
     if (id !== imagesReq) return;
-    const seen = new Set<number>();
+    const seen = new Set<string>();
     const hidden = get().hiddenImages;
     const merged = lists.flat()
-      .filter(p => !seen.has(p.pageId) && !hidden.has(p.pageId) && seen.add(p.pageId));
+      .filter(p => !seen.has(p.id) && !hidden.has(p.id) && seen.add(p.id));
     const order = new Map(centers.map((c, i) => [c.id, i]));
     // Cada foto fica atribuída ao ponto mais próximo dela.
     const images = merged.map(p => {
@@ -495,10 +503,12 @@ export const useStore = create<AppState>((set, get) => ({
       return { ...p, wpid, dist };
     }).sort((a, b) => (order.get(a.wpid) ?? 0) - (order.get(b.wpid) ?? 0) || a.dist - b.dist);
     set({ images, imagesLoading: false,
-      imagesError: failed === centers.length
-        ? 'Não foi possível consultar o Wikimedia Commons.'
-        : failed ? `Sem resposta para ${failed} ${failed === 1 ? 'ponto' : 'pontos'}.`
-        : null });
+      imagesError: [
+        failed === centers.length
+          ? 'Não foi possível consultar o Wikimedia Commons.'
+          : failed ? `Sem resposta para ${failed} ${failed === 1 ? 'ponto' : 'pontos'}.` : null,
+        gDenied ? 'Google Places: verifique a chave (API ativada e billing).' : null,
+      ].filter(Boolean).join(' ') || null });
   },
   flyTo: (point) => set({ mapTarget: { point, seq: (get().mapTarget?.seq ?? 0) + 1 } }),
   findRivers: async () => {

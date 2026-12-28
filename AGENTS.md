@@ -107,8 +107,14 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   Períodos: 7/14/30 dias e 12 meses (padrão).
 - **Imagens**: modo `images` do painel inferior (botão na TopBar, visível com pontos na rota) →
   `lib/commons.ts/searchCommonsImages` consulta o MediaWiki Action API do Wikimedia Commons
-  (`generator=geosearch`, ns 6, `iiprop=url|mime|extmetadata`, `origin=*` para CORS; raio máx. 10 km).
-  Centros de busca: put-in (`wpid 'putin'`), marcadores e take-out (`'takeout'`). Resultados ficam em
+  (`generator=geosearch`, ns 6, `iiprop=url|mime|extmetadata`, `origin=*` para CORS; raio máx. 10 km)
+  e `lib/gmaps.ts/searchPlacesPhotos` busca fotos de lugares no Places API (New):
+  `places:searchNearby` (POST com `X-Goog-FieldMask`, raio `rankPreference DISTANCE`) + até 3 fotos
+  por lugar servidas por `/{photo}/media?maxWidthPx=` direto no `<img>` (o endpoint redireciona à
+  imagem; cada load é um media call tarifado). Exige `VITE_GOOGLE_MAPS_API_KEY` com Places (New)
+  ativada e billing — sem a chave só o Commons aparece. Itens são `GeoPhoto` (`source`/`id`
+  string: `commons:<pageid>` ou `g:<photo-name>`). Centros de busca: put-in (`wpid 'putin'`),
+  marcadores e take-out (`'takeout'`). Resultados ficam em
   `images` na store (lista plana, dedupe por `pageId`; cada foto ganha `wpid`/`dist` do ponto mais
   próximo; cache em memória por coordenada+raio); ponto/raio alterado com o painel aberto refaz a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
   única ordenada por ponto+distância, com badge colorido do ponto em cada card, filtro por
