@@ -29,11 +29,24 @@ firebase emulators:start     # auth/functions/firestore locais (set VITE_USE_EMU
 firebase deploy              # hosting + functions + rules
 ```
 
+## CI/CD
+
+`.github/workflows/deploy.yml` — push em `main` (ou `workflow_dispatch` manual) faz deploy
+completo: baixa os tiles BHO6 do asset `bho6-v1.tar` da release `bho6-v1` (o GeoPackage e os
+binários não são versionados), roda `npm ci` + `node --test routing.test.mjs` + build do `web/`
+e `firebase deploy` (hosting + functions + firestore — o predeploy `check-build.mjs` valida
+os tiles no `web/dist`).
+
+Secrets do repo: `FIREBASE_SERVICE_ACCOUNT` (JSON da SA `github-actions@river-planner.iam.
+gserviceaccount.com`) e `VITE_*` (espelho de `web/.env.local`; cada um aceita fallback em repo
+variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
+`tar -cf data/bho6-v1.tar -C web/public bho6 && gh release upload bho6-v1 data/bho6-v1.tar --clobber`.
+
 ## Decisões de arquitetura
 
 - **Basemap**: abstração em `web/src/lib/basemaps.ts`. Providers: Esri World Imagery (default, via
-  `ibasemaps-api.arcgis.com` raster tiles + `VITE_ARCGIS_API_KEY`) e OpenStreetMap raster. Labels Esri =
-  layer raster separado (World_Boundaries_and_Places). Usuário alterna em Camadas → Mapa base.
+  `ibasemaps-api.arcgis.com` raster tiles + `VITE_ARCGIS_API_KEY`) e OpenStreetMap raster. Nomes dos rios
+  vêm de `noriocomp` da BHO6, com controle independente das linhas em Camadas → Mapa base.
   Camadas de análise ficam em sources próprios (`route`, `selection`, `points`, `hoverpt`, `kmmarks`,
   `slope`, `hydro`, `candidate`, `snap`, `others`) — troca de basemap não toca nelas (`styledata` re-adiciona).
 - **Elevação**: function callable `sample_elevation` (auth obrigatória) → `functions/dem.py`
@@ -49,6 +62,11 @@ firebase deploy              # hosting + functions + rules
   funde no último) e `slopeFeatures` fatia a geometria original por trecho mantendo os vértices,
   com `band` 0–4. Escala absoluta fixa (0,5/1/2/5 m/km) ou relativa (frações 20–80% do máximo do rio).
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
+- **Sessão**: `localStorage` guarda a visão do mapa (`river-planner:view:v1`, gravada no `moveend`)
+  e a rota em edição (`river-planner:session:v1` — rota, otherLines, comparison, pontos, perfil, nome
+  e vínculo com expedição salva). Ambas são restauradas na abertura: a visão vence o `frame` inicial
+  da rota (ResizeObserver pula o primeiro notify quando há visão salva) e, sem perfil persistido,
+  `fetchProfile` roda quando o auth resolve.
 
 ## Pendências conhecidas
 
