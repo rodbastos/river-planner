@@ -55,7 +55,8 @@ assert.equal(reverse.info.upstreamFromKm, 0);
 assert.deepEqual(reverse.coords, forward.coords.reverse());
 assert.deepEqual(await run('snap', [0, 0]), []);
 for (const zoom of [6, 9, 13]) {
-  const groups = await run('view', { bounds: [-46.3, -9.8, -45.8, -9.1], zoom });
-  if (zoom >= 9) assert.ok(groups.some(group => group.length));
+  const { named, unnamed } = await run('view',
+    { bounds: [-46.3, -9.8, -45.8, -9.1], zoom, labelsOnly: false });
+  if (zoom >= 9) assert.ok(named.length || unnamed.some(group => group.length));
 }
 console.log('BHO6 worker OK');
