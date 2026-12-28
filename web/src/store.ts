@@ -24,6 +24,8 @@ export const SLOPE_WINDOWS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
 // Limite mensal de chamadas Google (searchNearby + media) — trava a busca,
 // não o que já foi carregado/cacheado.
 export const GMAPS_MONTHLY_LIMIT = 1000;
+// Places busca num raio fixo e pequeno — o seletor do painel vale só pro Commons.
+const GMAPS_RADIUS_M = 250;
 const usageMonthKey = () => {
   const d = new Date();
   return `m${d.getFullYear()}_${d.getMonth() + 1}`;
@@ -509,7 +511,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (!photos) {
           const [commons, gPhotos] = await Promise.all([
             searchCommonsImages(c.point, imageRadius),
-            gOk ? searchPlacesPhotos(c.point, imageRadius)
+            gOk ? searchPlacesPhotos(c.point, GMAPS_RADIUS_M)
               .catch(e => { gDenied ||= /inválid/.test((e as Error).message); return []; })
               : Promise.resolve([] as GeoPhoto[]),
           ]);
