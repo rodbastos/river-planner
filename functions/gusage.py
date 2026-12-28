@@ -41,7 +41,7 @@ def monthly_usage() -> dict:
     start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     params = urllib.parse.urlencode({
         'filter': 'metric.type="serviceruntime.googleapis.com/api/request_count" '
-                  'AND metric.labels.service="places.googleapis.com"',
+                  'AND resource.labels.service="places.googleapis.com"',
         'interval.startTime': start.strftime('%Y-%m-%dT%H:%M:%SZ'),
         'interval.endTime': now.strftime('%Y-%m-%dT%H:%M:%SZ'),
     })
@@ -53,7 +53,7 @@ def monthly_usage() -> dict:
         with urllib.request.urlopen(req, timeout=30) as res:
             data = json.load(res)
         for ts in data.get('timeSeries', []):
-            labels = ts.get('metric', {}).get('labels') or {}
+            labels = ts.get('resource', {}).get('labels') or {}
             method = labels.get('method', '')
             n = sum(int(p.get('value', {}).get('int64Value') or 0)
                     for p in ts.get('points', []))
