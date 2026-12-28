@@ -117,7 +117,9 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   string: `commons:<pageid>` ou `g:<photo-name>`). Centros de busca: put-in (`wpid 'putin'`),
   marcadores e take-out (`'takeout'`). Resultados ficam em
   `images` na store (lista plana, dedupe por `pageId`; cada foto ganha `wpid`/`dist` do ponto mais
-  próximo; cache em memória por coordenada+raio); ponto/raio alterado com o painel aberto refaz a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
+  próximo; caches separados em memória: Commons por coordenada+raio do seletor e
+  Google só por coordenada — trocar o raio refaz só a busca do Commons e não gasta
+  a cota do Places); ponto/raio alterado com o painel aberto refaz a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
   única ordenada por ponto+distância, com badge colorido do ponto em cada card, filtro por
   ponto e raio (500 m–10 km), lightbox com "Ver no mapa"/link pro Commons e botão que cria um
   marcador comum na coordenada da foto (nota=título, obs=data/autor/licença/URL). O X em cada card

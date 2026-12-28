@@ -254,6 +254,9 @@ const telemetryReset = { telemetryStations: null, telemetryLoading: false, telem
 const seriesCache = new Map<string, TelemetrySample[]>();
 const statsCache = new Map<string, TelemetryStats>();
 const commonsCache = new Map<string, GeoPhoto[]>();
+// Google separado: chave sem raio (GMAPS_RADIUS_M é fixo) — trocar o raio do
+// seletor refaz só a busca do Commons, não gasta a cota do Places.
+const gmapsCache = new Map<string, GeoPhoto[]>();
 // Perfis por provider para a mesma geometria — alternar a fonte não repete a consulta.
 const profileCache = new WeakMap<Feature<LineString>, Map<ElevationSource, ElevationProfile>>();
 function cacheProfile(line: Feature<LineString>, source: ElevationSource, p: ElevationProfile) {
@@ -514,22 +517,22 @@ export const useStore = create<AppState>((set, get) => ({
     const gOk = gmapsEnabled && !gBlocked;
     let failed = 0, gDenied = false;
     const lists = await Promise.all(centers.map(async (c) => {
-      const key = `${c.point[0]},${c.point[1]}|${imageRadius}|${gOk ? 1 : 0}`;
+      const key = `${c.point[0]},${c.point[1]}|${imageRadius}`;
       try {
-        let photos = !force && commonsCache.get(key);
-        if (!photos) {
-          const [commons, gPhotos] = await Promise.all([
-            searchCommonsImages(c.point, imageRadius),
-            gOk ? searchPlacesPhotos(c.point, GMAPS_RADIUS_M)
-              .catch(e => { gDenied ||= /inválid/.test((e as Error).message); return []; })
-              : Promise.resolve([] as GeoPhoto[]),
-          ]);
+        let gPhotos = gOk && !force ? gmapsCache.get(`${c.point[0]},${c.point[1]}`) : undefined;
+        if (gOk && !gPhotos) {
+          gPhotos = await searchPlacesPhotos(c.point, GMAPS_RADIUS_M)
+            .catch(e => { gDenied ||= /inválid/.test((e as Error).message); return [] as GeoPhoto[]; });
           // 1 searchNearby + cada foto ≈ 1 media call no render.
-          if (gOk) get().countGmaps({ search: 1, media: gPhotos.length });
-          photos = [...gPhotos, ...commons];
-          commonsCache.set(key, photos);
+          get().countGmaps({ search: 1, media: gPhotos.length });
+          gmapsCache.set(`${c.point[0]},${c.point[1]}`, gPhotos);
         }
-        return photos;
+        let commons = !force && commonsCache.get(key);
+        if (!commons) {
+          commons = await searchCommonsImages(c.point, imageRadius);
+          commonsCache.set(key, commons);
+        }
+        return [...(gPhotos ?? []), ...commons];
       } catch { failed++; return []; }
     }));
     if (id !== imagesReq) return;
