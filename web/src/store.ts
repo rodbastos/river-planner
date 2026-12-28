@@ -7,7 +7,7 @@ import { fns } from './lib/firebase';
 import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
-import { lengthKm, resample, processProfile, SAMPLE_STEP_M, type SlopeScale } from './lib/geo';
+import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, SAMPLE_STEP_M, type SlopeScale } from './lib/geo';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
 import type { ElevationProfile, LonLat, RouteData, TrackImport, Waypoint } from './types';
 
@@ -336,7 +336,29 @@ export const useStore = create<AppState>((set, get) => ({
       const { distKm, coords } = resample(route.line);
       const raw = await sample(coords);
       if (get().route !== route) return;
-      const profile = processProfile(route.line, { distKm, coords, raw, sampleStepM: SAMPLE_STEP_M });
+      // Validate abrupt-break candidates against the native DEM cells.
+      const turn = distKm.indexOf(route.line.properties?.bho6?.upstreamFromKm);
+      const paths: LonLat[][] = [];
+      const keys: number[] = [];
+      for (const { index } of breakCandidates(raw, distKm, turn)) {
+        paths.push(...pixelPaths(route.line, distKm, index));
+        keys.push(index);
+      }
+      const breakPixels: NonNullable<ElevationProfile['breakPixels']> = {};
+      if (paths.length && fns) {
+        try {
+          const call = httpsCallable<{ coords: LonLat[]; pixelPathLengths: number[] },
+            { pixels?: (number[] | null)[] }>(fns, 'sample_elevation', { timeout: 60_000 });
+          const res = await call({ coords: paths.flat(), pixelPathLengths: paths.map(p => p.length) });
+          const pixels = res.data.pixels ?? [];
+          // An old function build returns elevations here; only store real triples.
+          if (pixels.length === paths.length) {
+            keys.forEach((k, i) => breakPixels[k] = [pixels[2 * i], pixels[2 * i + 1]]);
+          }
+        } catch { /* Candidates stay unvalidated and get normal smoothing. */ }
+        if (get().route !== route) return;
+      }
+      const profile = processProfile(route.line, { distKm, coords, raw, sampleStepM: SAMPLE_STEP_M, breakPixels });
       set({ profile, profileLoading: false });
     } catch (e) {
       if (get().route !== route) return;

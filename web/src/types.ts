@@ -24,6 +24,8 @@ export interface ElevationProfile {
   coords: LonLat[];
   /** Original centerline DEM samples, retained in both modes. */
   raw: (number | null)[];
+  /** Native DEM triples in flow order, keyed by the interval's right index. */
+  breakPixels?: Record<number, [number[] | null, number[] | null]>;
   /** Processed elevations (m) — monotonic trend, same length. */
   smooth: number[];
 }

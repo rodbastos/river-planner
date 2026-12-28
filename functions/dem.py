@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from functools import lru_cache
+from itertools import pairwise
 
 import numpy as np
 import rasterio
@@ -37,6 +38,56 @@ def tiles_for_points(points: list[tuple[float, float]]) -> list[str]:
 @lru_cache(maxsize=16)
 def _open_tile(url: str):
     return rasterio.open(url)
+
+
+def _crossings(a: float, b: float):
+    """Fractions along a segment where a coordinate crosses an integer."""
+    for edge in range(math.floor(min(a, b)) + 1, math.ceil(max(a, b))):
+        yield (edge - a) / (b - a)
+
+
+def _path_pixels(path):
+    # Split at tile boundaries first: pixel widths can differ across tiles.
+    for (x, y), (u, v) in pairwise(path):
+        def point(t):
+            return x + (u - x) * t, y + (v - y) * t
+
+        tiles = sorted({0., 1., *_crossings(x, u), *_crossings(y, v)})
+        for start, end in pairwise(tiles):
+            lon, lat = point((start + end) / 2)
+            url = _tile_name(math.floor(lat), math.floor(lon))
+            ds = _open_tile(url)
+            col, row = ~ds.transform * point(start)
+            last_col, last_row = ~ds.transform * point(end)
+            edges = sorted({0., 1., *_crossings(col, last_col), *_crossings(row, last_row)})
+            for left, right in pairwise(edges):
+                # Identify every cell traversed, including short corner crossings.
+                t = (left + right) / 2
+                r = min(ds.height - 1, max(0, math.floor(row + t * (last_row - row))))
+                c = min(ds.width - 1, max(0, math.floor(col + t * (last_col - col))))
+                yield url, r, c
+
+
+def first_three_pixels(path: list[tuple[float, float]]) -> list[float] | None:
+    """Read native cells in path order. Missing data invalidates the side."""
+    seen = set()
+    values = []
+    try:
+        for url, row, col in _path_pixels(path):
+            key = (url, row, col)
+            if key in seen:
+                continue
+            seen.add(key)
+            ds = _open_tile(url)
+            value = float(ds.read(1, window=Window(col, row, 1, 1))[0, 0])
+            if not math.isfinite(value) or value == ds.nodata:
+                return None
+            values.append(value)
+            if len(values) == 3:
+                return values
+    except RasterioIOError:
+        return None
+    return None
 
 
 def _bilinear_sample(dataset, lon: float, lat: float) -> float | None:

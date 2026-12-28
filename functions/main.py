@@ -56,6 +56,30 @@ def sample_elevation(req: https_fn.CallableRequest) -> dict:
             )
         points.append((lon, lat))
 
+    lengths = req.data.get("pixelPathLengths")
+    if lengths is not None:
+        if (not isinstance(lengths, list)
+                or not all(type(n) is int and n >= 2 for n in lengths)
+                or sum(lengths) != len(points)):
+            raise https_fn.HttpsError(
+                code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+                message="Invalid pixel path lengths.",
+            )
+        paths = []
+        offset = 0
+        for size in lengths:
+            path = points[offset:offset + size]
+            offset += size
+            # Only short local paths are needed for break validation.
+            if sum(abs(a - x) + abs(b - y) for (a, b), (x, y)
+                   in zip(path, path[1:])) > 0.02:
+                raise https_fn.HttpsError(
+                    code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+                    message="Pixel path too long.",
+                )
+            paths.append(dem.first_three_pixels(path))
+        return {"pixels": paths}
+
     elevations = dem.sample_elevations(points)
     return {
         "elevations": elevations,

@@ -52,9 +52,11 @@ export default function RouteManager({ children }: { children: ReactNode }) {
 
   useEffect(() => auth ? onAuthStateChanged(auth, user => {
     setUid(user && !user.isAnonymous ? user.uid : null);
-    // Keep the previous profile visible until the 100 m samples arrive.
+    // Keep the previous profile visible until the new samples arrive. Profiles
+    // fetched before pixel validation need one more call for the break check.
     const st = useStore.getState();
-    if (user && !user.isAnonymous && st.route && st.profile?.sampleStepM !== SAMPLE_STEP_M && !st.profileLoading) {
+    if (user && !user.isAnonymous && st.route && st.profile && !st.profileLoading
+        && (st.profile.sampleStepM !== SAMPLE_STEP_M || st.profile.breakPixels === undefined)) {
       void st.fetchProfile();
     }
   }) : undefined, []);
@@ -92,7 +94,9 @@ export default function RouteManager({ children }: { children: ReactNode }) {
       waypoints: item.waypoints ?? [] });
     setSaved({ id: item.id, ownerId: item.ownerId, name: item.name, route, putIn, takeOut,
       waypoints: item.waypoints ?? [], sampleStepM: profile?.sampleStepM ?? 250 });
-    if (profile?.sampleStepM !== SAMPLE_STEP_M) void useStore.getState().fetchProfile();
+    if (profile && (profile.sampleStepM !== SAMPLE_STEP_M || profile.breakPixels === undefined)) {
+      void useStore.getState().fetchProfile();
+    }
   }
 
   async function remove(item: Pick<SavedRoute, 'id' | 'ownerId' | 'name'>) {

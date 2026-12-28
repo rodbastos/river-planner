@@ -108,7 +108,7 @@ export function hoverDistance(line: Feature<LineString>, index: number, pos: Lon
 export const straightKm = (a: LonLat, b: LonLat) =>
   distance(point(a), point(b), { units: 'kilometers' });
 
-export const SAMPLE_STEP_M = 100;
+export const SAMPLE_STEP_M = 30;
 
 /** Fixed centreline stations plus endpoints and the confluence. */
 export function resample(line: Feature<LineString>): {
@@ -171,10 +171,87 @@ function median(values: number[]) {
   return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
 }
 
+export const MIN_MEDIAN_DROP_M = 3;
+export const MIN_PIXEL_GAP_M = 2;
+
+/** Test the interval between stations, not a synthetic location inside it. */
+function levelBreaks(raw: ElevationProfile['raw'], d: number[]) {
+  const breaks: { index: number; high: number; low: number }[] = [];
+  for (let i = 1; i < raw.length; i++) {
+    const before = raw[i - 1], after = raw[i];
+    if (before == null || after == null || before <= after) continue;
+    const centre = (d[i - 1] + d[i]) / 2;
+    function side(start: number, step: number) {
+      const samples: number[] = [];
+      for (let j = start; j >= 0 && j < d.length; j += step) {
+        const distance = Math.abs(d[j] - centre);
+        if (distance > 0.150 + 1e-8) break;
+        const value = raw[j];
+        if (distance >= 0.030 - 1e-8 && value != null) samples.push(value);
+      }
+      return samples;
+    }
+    const up = side(i - 1, -1), down = side(i, 1);
+    if (up.length < 3 || down.length < 3) continue;
+    const high = median(up), low = median(down), drop = high - low;
+    // A uniform ramp can also exceed 3 m. Require a concentrated change
+    // with both adjacent readings consistent with their respective levels.
+    if (drop < MIN_MEDIAN_DROP_M || before - after < 0.4 * drop) continue;
+    if (Math.abs(before - high) > drop / 2 || Math.abs(after - low) > drop / 2) continue;
+    const supported = (samples: number[], level: number) =>
+      samples.filter(v => Math.abs(v - level) <= drop / 2).length >= 3;
+    if (!supported(up, high) || !supported(down, low)) continue;
+    breaks.push({ index: i, high, low });
+  }
+  return breaks;
+}
+
+export function breakCandidates(raw: ElevationProfile['raw'], d: number[], turn = -1) {
+  if (turn < 0) return levelBreaks(raw, d);
+  const down = levelBreaks(raw.slice(0, turn + 1), d.slice(0, turn + 1));
+  const up = levelBreaks(raw.slice(turn).reverse(), d.slice(turn).reverse());
+  return down.concat(up.map(b => ({ ...b, index: raw.length - b.index })));
+}
+
+/** Follow the actual bends from 30 m outwards, stopping at the leg boundary. */
+export function pixelPaths(line: Feature<LineString>, d: number[], index: number) {
+  const centre = (d[index - 1] + d[index]) / 2;
+  const turn = line.properties?.bho6?.upstreamFromKm;
+  const reversed = turn != null && centre >= turn;
+  const km = chainage(line);
+  const path = (direction: number) => {
+    const start = centre + direction * 0.030;
+    const end = direction < 0 ? Math.max(reversed ? turn : 0, centre - 0.150)
+      : Math.min(reversed ? km[km.length - 1] : turn ?? km[km.length - 1], centre + 0.150);
+    const a = Math.min(start, end), b = Math.max(start, end);
+    let lo = 0, hi = km.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (km[mid] <= a) lo = mid + 1; else hi = mid;
+    }
+    const points = [pointAtKm(line, a)];
+    for (let j = lo; j < km.length && km[j] < b; j++) {
+      points.push(line.geometry.coordinates[j] as LonLat);
+    }
+    points.push(pointAtKm(line, b));
+    return direction < 0 ? points.reverse() : points;
+  };
+  return reversed ? [path(1), path(-1)] : [path(-1), path(1)];
+}
+
+export function validatedBreaks(raw: ElevationProfile['raw'], d: number[], turn: number,
+  pixels: ElevationProfile['breakPixels']) {
+  return breakCandidates(raw, d, turn).filter(({ index }) => {
+    const [up, down] = pixels?.[index] ?? [];
+    if (up?.length !== 3 || down?.length !== 3 || !up.every(Number.isFinite) || !down.every(Number.isFinite)) return false;
+    return Math.min(...up) - Math.max(...down) >= MIN_PIXEL_GAP_M;
+  });
+}
+
 /** Fit each leg in flow order. A local Theil-Sen line rejects isolated DEM
  * spikes without flattening the endpoints of a constant gradient. */
 export function processElevations(raw: ElevationProfile['raw'], turn = -1,
-  distances = raw.map((_, i) => i * SAMPLE_STEP_M / 1000)): number[] {
+  distances = raw.map((_, i) => i * SAMPLE_STEP_M / 1000), pixels?: ElevationProfile['breakPixels']): number[] {
   const filled = raw.map(v => v ?? NaN);
   let last = -1;
   for (let i = 0; i < filled.length; i++) {
@@ -188,7 +265,7 @@ export function processElevations(raw: ElevationProfile['raw'], turn = -1,
   if (last < 0) throw new Error('Perfil sem dados de elevação.');
   filled.fill(filled[last], last + 1);
 
-  function leg(values: number[], d: number[]) {
+  function segment(values: number[], d: number[]) {
     const fit = values.map((v, i) => {
       if (values.length < 5) return v;
       const start = Math.max(0, Math.min(i - 2, values.length - 5));
@@ -218,10 +295,31 @@ export function processElevations(raw: ElevationProfile['raw'], turn = -1,
     blocks.forEach((b, i) => fit.fill(b.mean, b.start, blocks[i + 1]?.start ?? fit.length));
     return fit;
   }
-  if (turn < 0) return leg(filled, distances);
-  const up = leg(filled.slice(turn).reverse(), distances.slice(turn).reverse()).reverse();
+  const confirmed = validatedBreaks(raw, distances, turn, pixels);
+  function leg(values: number[], d: number[], breaks: typeof confirmed) {
+    if (!breaks.length) return segment(values, d);
+    const result: number[] = [];
+    let start = 0, ceiling = Infinity;
+    for (const boundary of [...breaks, { index: values.length, high: -Infinity, low: -Infinity }]) {
+      const end = boundary.index;
+      const fit = segment(values.slice(start, end), d.slice(start, end));
+      // Bound the isotonic fit by the confirmed levels so later rises cannot
+      // erase the drop. Keep intermediate DEM readings on a split transition.
+      for (let i = start; i < end; i++) {
+        const upper = i === start && start > 0 ? Math.max(ceiling, values[i]) : ceiling;
+        const lower = i === end - 1 ? Math.min(boundary.high, values[i]) : boundary.high;
+        result.push(Math.min(result[i - 1] ?? Infinity, upper, Math.max(lower, fit[i - start])));
+      }
+      ceiling = boundary.low;
+      start = end;
+    }
+    return result;
+  }
+  if (turn < 0) return leg(filled, distances, confirmed);
+  const upstream = confirmed.filter(b => b.index > turn).map(b => ({ ...b, index: raw.length - b.index }));
+  const up = leg(filled.slice(turn).reverse(), distances.slice(turn).reverse(), upstream).reverse();
   if (!turn) return up;
-  const down = leg(filled.slice(0, turn + 1), distances.slice(0, turn + 1));
+  const down = leg(filled.slice(0, turn + 1), distances.slice(0, turn + 1), confirmed.filter(b => b.index <= turn));
   down[turn] = Math.min(down[turn], up[0]);
   return down.concat(up.slice(1));
 }
@@ -229,9 +327,9 @@ export function processElevations(raw: ElevationProfile['raw'], turn = -1,
 export function processProfile(line: Feature<LineString>, p: Omit<ElevationProfile, 'smooth'>): ElevationProfile {
   const upstreamFromKm = line.properties?.bho6?.upstreamFromKm;
   // Explicit fields discard legacy lateral minima when restoring a saved profile.
-  const { distKm, coords, raw, sampleStepM } = p;
-  const smooth = processElevations(raw, distKm.indexOf(upstreamFromKm), distKm);
-  return { distKm, coords, raw, sampleStepM, upstreamFromKm, smooth };
+  const { distKm, coords, raw, sampleStepM, breakPixels } = p;
+  const smooth = processElevations(raw, distKm.indexOf(upstreamFromKm), distKm, breakPixels);
+  return { distKm, coords, raw, sampleStepM, upstreamFromKm, smooth, breakPixels };
 }
 
 /** Slide a full-length window at the ends instead of amplifying noise over

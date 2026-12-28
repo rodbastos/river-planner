@@ -12,6 +12,7 @@ const { outputFiles } = await build({
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`;
 const { snap, trace, resample, processElevations, straightKm,
   processProfile, slopeWindows, slopeStretches, slopeFeatures, slopeQuality, elevationGaps,
+  breakCandidates, validatedBreaks, MIN_MEDIAN_DROP_M, MIN_PIXEL_GAP_M,
   lowOsmCoverage, lengthKm, pointAtKm, refineRoute, refineNewRoute, originSummary } = await import(moduleUrl);
 
 const area = [-0.01, -0.01, 0.01, 0.01];
@@ -34,6 +35,76 @@ test('a 2 m/km gradient survives isolated spikes, missing data and a short last 
   }
   const pooled = processElevations([10, 4, 8, 2]);
   assert.ok([10, 6, 6, 2].every((value, i) => Math.abs(pooled[i] - value) < 1e-8));
+});
+
+test('a sustained 4.75 m step stays between its original stations in either flow direction', () => {
+  const distKm = Array.from({ length: 61 }, (_, i) => i * 0.03);
+  const raw = distKm.map((_, i) => i < 30 ? 100 : 95.25);
+  raw[19] -= 12;
+  raw[37] += 20;
+  const pixels = { 30: [[100, 100, 100], [95.25, 95.25, 95.25]] };
+  const smooth = processElevations(raw, -1, distKm, pixels);
+  assert.deepEqual(smooth, distKm.map((_, i) => i < 30 ? 100 : 95.25));
+  // On an upstream leg the same physical step is a rise in route order; it is
+  // still detected in flow order once the leg is reversed.
+  const up = processElevations(distKm.map((_, i) => i <= 30 ? 95.25 : 100), 0, distKm,
+    { 31: [[100, 100, 100], [95.25, 95.25, 95.25]] });
+  assert.deepEqual(up, distKm.map((_, i) => i <= 30 ? 95.25 : 100));
+  for (const w of [0.5, 1]) {
+    assert.ok(Math.abs(slopeWindows({ distKm, smooth }, w)[30].slope - 4.75 / w) < 1e-8);
+  }
+});
+
+test('Rio Grande: native cells confirm the drop near -21.88820, -44.16099', () => {
+  // GLO-30 bilinear, 30 m from the start of BHO6 1257170, then 4684634 and 2888776.
+  const raw = [1056.27, 1056.65, 1056.52, 1056.52, 1056.41, 1057.18, 1057.65,
+    1054.76, 1052.73, 1052.50, 1053.41, 1055.42, 1055.48, 1054.50, 1059.70,
+    1059.81, 1059.40, 1057.14, 1057.06, 1059.87, 1061.64, 1061.49, 1060.70,
+    1058.02, 1058.04, 1058.61, 1059.10, 1055.62, 1054.71, 1054.62, 1054.84,
+    1055.79, 1058.95, 1060.47, 1059.28, 1061.68];
+  const distKm = raw.map((_, i) => i * 0.03);
+  assert.deepEqual(breakCandidates(raw, distKm, -1).map(b => b.index), [7, 27]);
+  // Native cells beside the fall: a mid-ramp cell sits inside 30 m of the
+  // break, so the first downstream triple is all low. The 1059/1055 step at
+  // index 27 has no matching low plateau and is rejected without pixels.
+  const breakPixels = { 7: [[1056.89, 1056.26, 1056.08], [1052.5, 1052.5, 1052.5]] };
+  assert.deepEqual(validatedBreaks(raw, distKm, -1, breakPixels).map(b => b.index), [7]);
+  const smooth = processElevations(raw, -1, distKm, breakPixels);
+  assert.ok(smooth[6] - smooth[8] > MIN_MEDIAN_DROP_M);
+  assert.ok(slopeWindows({ distKm, smooth }, 0.5)[7].slope > 5);
+  assert.ok(smooth.every((v, i) => !i || v <= smooth[i - 1]));
+});
+
+test('Rio Grande: no abrupt break near -21.86958, -44.13442 within 150 m', () => {
+  // GLO-30 bilinear, 30 m; index 14 is the station nearest the coordinate.
+  const raw = [1050.59, 1051.14, 1052.47, 1051.92, 1052.2, 1052.22, 1053.55,
+    1053.43, 1052.25, 1052.44, 1052.41, 1050.1, 1049.4, 1052.15, 1051.84,
+    1050.73, 1049.33, 1047.98, 1047.77, 1047.98, 1049.59, 1049.9, 1051.8,
+    1054.89, 1051.09, 1048.78, 1047.73, 1047.5, 1048.51];
+  const distKm = raw.map((_, i) => i * 0.03);
+  // The only 3 m median candidate sits 315 m away, at index 25. The raster
+  // edge beside the coordinate drops ~7 m between two cells, but its real
+  // pixel gap is 1054.04 -> 1048.77, under the 2 m threshold.
+  assert.ok(Math.min(1054.04, 1052.32, 1049.24) - Math.max(1048.77, 1048.51, 1047.9) < MIN_PIXEL_GAP_M);
+  const smooth = processElevations(raw, -1, distKm, {});
+  for (let i = 1; i < raw.length; i++) {
+    if (Math.abs(i - 0.5 - 14) * 0.03 <= 0.150 + 1e-8) {
+      assert.ok(smooth[i - 1] - smooth[i] < MIN_MEDIAN_DROP_M);
+    }
+  }
+});
+
+test('a steep continuous ramp is not converted into steps', () => {
+  const raw = Array.from({ length: 40 }, (_, i) => 100 - i);
+  assert.deepEqual(processElevations(raw), raw);
+});
+
+test('interpolated gaps do not count as evidence for a new level', () => {
+  const raw = Array(30).fill(100);
+  raw[10] = raw[11] = 94;
+  raw[12] = raw[13] = raw[14] = null;
+  const smooth = processElevations(raw);
+  assert.ok(smooth.at(-1) > 99);
 });
 
 test('legacy profiles discard lateral minima and use centreline elevations', () => {
@@ -75,9 +146,9 @@ test('a drop stays local and the chart and map use the same moving window', () =
   const profile = processProfile(line, { ...samples, raw: samples.distKm.map(d => d < 2 ? 100 : 90) });
   const windows = slopeWindows(profile, 0.5);
   const features = slopeFeatures(line, profile, 0.5, 'absolute').features;
-  assert.equal(windows[10].slope, 0);
-  assert.equal(windows[20].slope, 20);
-  assert.equal(windows[30].slope, 0);
+  assert.equal(windows[33].slope, 0);
+  assert.equal(windows[67].slope, 20);
+  assert.equal(windows[100].slope, 0);
   assert.deepEqual(features.map(f => f.properties.slope), windows.map(s => s.slope));
   assert.deepEqual(features.at(-1).geometry.coordinates.at(-1), [0.04, 0]);
   assert.ok(features.flatMap(f => f.geometry.coordinates).some(([x]) => x === 0.02));
@@ -285,7 +356,8 @@ test('new routes sample elevations only after OSM refinement, with BHO6 fallback
     postMessage({ id }) { this.onmessage({ data: { id, result: { coords, info } } }); }
   };
   const samples = [];
-  globalThis.sampleElevation = async ({ coords }) => {
+  globalThis.sampleElevation = async ({ coords, pixelPathLengths }) => {
+    if (pixelPathLengths) return { data: { pixels: pixelPathLengths.map(() => null) } };
     samples.push(coords);
     return { data: { elevations: coords.map((_, i) => 200 - i) } };
   };
@@ -304,9 +376,9 @@ test('new routes sample elevations only after OSM refinement, with BHO6 fallback
   assert.deepEqual(route.line.geometry.coordinates, [start, bend, end, last]);
   assert.ok(route.lengthKm > km);
   assert.deepEqual(samples, [resample(route.line).coords]);
-  assert.equal(profile.sampleStepM, 100);
-  assert.deepEqual(profile.distKm.slice(0, 3), [0, 0.1, 0.2]);
-  assert.ok(straightKm(samples[0][1], pointAtKm(route.line, 0.1)) < 1e-8);
+  assert.equal(profile.sampleStepM, 30);
+  assert.deepEqual(profile.distKm.slice(0, 3), [0, 0.03, 0.06]);
+  assert.ok(straightKm(samples[0][1], pointAtKm(route.line, 0.03)) < 1e-8);
   assert.notEqual(samples[0][1][1], start[1]);
   assert.equal(profile.distKm.at(-1), route.lengthKm);
   globalThis.fetch = async () => new Response(null, { status: 503 });
