@@ -406,9 +406,11 @@ test('new routes sample elevations only after OSM refinement, with BHO6 fallback
     entryPoints: ['src/store.ts'], bundle: true, write: false, format: 'esm',
     define: { 'import.meta.env': '{}', 'import.meta.url': JSON.stringify(import.meta.url), 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'mock-elevation', setup(build) {
-      build.onResolve({ filter: /^(firebase\/functions|\.\/lib\/firebase)$/ }, ({ path }) => ({ path, namespace: 'mock' }));
+      build.onResolve({ filter: /^(firebase\/(functions|firestore)|\.\/lib\/firebase)$/ }, ({ path }) => ({ path, namespace: 'mock' }));
       build.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({
-        contents: 'export const fns = {}; export const httpsCallable = () => globalThis.sampleElevation;',
+        contents: 'export const fns = {}; export const db = null; export const doc = () => null;'
+          + ' export const getDoc = async () => ({ exists: () => false });'
+          + ' export const httpsCallable = () => globalThis.sampleElevation;',
       }));
     } }],
   });
