@@ -81,6 +81,11 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   frio ~17s/UF → ~0,1s) e `telemetry_cache/{code}/months/{YYYY-MM}` (um doc por mês; busca só
   o delta desde a última medição cacheada — ano inteiro vira 1 chamada à ANA — e pula a API se
   `lastFetch` <15 min, o intervalo de medição; meses só são regravados quando alterados).
+  Callable `telemetry_stats` gera climatologia (mediana + P10/P90 por mês) das séries
+  convencionais diárias `HidroSerieVazao/Cotas/Chuva` (366 dias/request, registro mensal
+  com slots _01.._31, décadas de histórico; `Data_Periodo_*_Inicio` do inventário dá o ano
+  inicial) — gravada em `telemetry_cache/{code}.stats` com refresh anual (fetch único ~20 s)
+  e plotada como banda sombreada + mediana tracejada atrás da série.
   Credenciais: `ANA_ID` via `os.environ` com fallback no código (StringParam com default não
   resolve em deploy não-interativo) e `ANA_SENHA` SecretParam. Token OAUth de 60 min cacheado
   com refresh em 401. Só a estação selecionada aparece no mapa (source `telemetry`,

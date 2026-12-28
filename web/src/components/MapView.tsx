@@ -218,7 +218,9 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     const applyTelemetry = () => {
       const st = useStore.getState();
       const feats: Feature[] = [];
-      const s = st.telemetryStations?.find(s => s.code === st.stationCode);
+      const s = st.chartMode === 'telemetry'
+        ? st.telemetryStations?.find(s => s.code === st.stationCode)
+        : undefined;
       if (s) {
         feats.push(tpoint(s.point, { code: s.code, sel: true, label: s.name }));
         if (st.route) {
@@ -250,7 +252,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       }
       if (s.profile !== prev.profile || s.slopeLayer !== prev.slopeLayer ||
           s.slopeScale !== prev.slopeScale || s.slopeWindowKm !== prev.slopeWindowKm) applySlope();
-      if (s.telemetryStations !== prev.telemetryStations || s.stationCode !== prev.stationCode) applyTelemetry();
+      if (s.telemetryStations !== prev.telemetryStations || s.stationCode !== prev.stationCode ||
+          s.chartMode !== prev.chartMode) applyTelemetry();
     });
     map.on('click', e => {
       setLayers(false);

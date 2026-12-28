@@ -86,6 +86,20 @@ export interface TelemetrySample {
   chuva: number | null;
 }
 
+/** Climatologia mensal de uma variável (12 valores, jan..dez). */
+export interface TelemetryStatsVar {
+  median: (number | null)[];
+  p10: (number | null)[];
+  p90: (number | null)[];
+  years?: number;
+}
+
+/** Estatísticas históricas da estação (série convencional diária ANA). */
+export interface TelemetryStats {
+  computedAt?: string;
+  vars: { vazao?: TelemetryStatsVar; cota?: TelemetryStatsVar; chuva?: TelemetryStatsVar };
+}
+
 export interface RouteMetrics {
   lengthKm: number;
   dropM: number;

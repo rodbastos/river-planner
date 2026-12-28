@@ -10,7 +10,7 @@ import { refineNewRoute } from './lib/refine';
 import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
   SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
-import type { BreakSide, ChartMode, ElevationProfile, LonLat, RouteData, TelemetrySample, TelemetryStation, TrackImport, Waypoint } from './types';
+import type { BreakSide, ChartMode, ElevationProfile, LonLat, RouteData, TelemetrySample, TelemetryStation, TelemetryStats, TrackImport, Waypoint } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
 const VIEW_KEY = 'river-planner:view:v1';
@@ -138,6 +138,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   stationCode: string | null;
   telemetryRange: string;
   telemetrySeries: TelemetrySample[] | null;
+  telemetryStats: TelemetryStats | null;
   seriesLoading: boolean;
   seriesError: string | null;
   sidebarOpen: boolean;
@@ -167,6 +168,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   selectStation: (code: string | null) => void;
   setTelemetryRange: (r: string) => void;
   fetchTelemetry: () => Promise<void>;
+  fetchStats: () => Promise<void>;
   setSidebarOpen: (v: boolean) => void;
   setRoute: (r: RouteData | null) => void;
   setPutIn: (v: LonLat | null) => void;
@@ -184,8 +186,9 @@ interface AppState extends ReturnType<typeof loadLayers> {
 
 const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: null, routingError: null, pendingRoute: null, osmNotice: null };
 const telemetryReset = { telemetryStations: null, telemetryLoading: false, telemetryError: null,
-  stationCode: null, telemetrySeries: null, seriesLoading: false, seriesError: null };
+  stationCode: null, telemetrySeries: null, telemetryStats: null, seriesLoading: false, seriesError: null };
 const seriesCache = new Map<string, TelemetrySample[]>();
+const statsCache = new Map<string, TelemetryStats>();
 let request = 0;
 let refinement: AbortController | undefined;
 function nextRequest() {
@@ -229,7 +232,11 @@ export const useStore = create<AppState>((set, get) => ({
       void get().fetchStations();
     }
   },
-  setChartOpen: (v) => set({ chartOpen: v }),
+  setChartOpen: (v) => set((s) => ({
+    chartOpen: v,
+    // Fechar o painel no modo telemetria sai do modo — some o marcador no mapa.
+    chartMode: !v && s.chartMode === 'telemetry' ? 'elevation' : s.chartMode,
+  })),
   setSidebarOpen: (v) => set({ sidebarOpen: v }),
   setRoute: (r) => set({ route: r, profile: null, selection: null, ...telemetryReset }),
   fetchStations: async () => {
@@ -256,8 +263,8 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
   selectStation: (code) => {
-    set({ stationCode: code, telemetrySeries: null, seriesError: null });
-    if (code) void get().fetchTelemetry();
+    set({ stationCode: code, telemetrySeries: null, telemetryStats: null, seriesError: null });
+    if (code) { void get().fetchTelemetry(); void get().fetchStats(); }
   },
   setTelemetryRange: (r) => {
     set({ telemetryRange: r });
@@ -283,6 +290,20 @@ export const useStore = create<AppState>((set, get) => ({
         set({ seriesLoading: false, seriesError: 'Não foi possível obter a série da estação.' });
       }
     }
+  },
+  fetchStats: async () => {
+    const { stationCode: code } = get();
+    if (!code || !fns) return;
+    const cached = statsCache.get(code);
+    if (cached) { set({ telemetryStats: cached }); return; }
+    try {
+      const call = httpsCallable<{ code: string }, { stats: TelemetryStats }>(
+        fns, 'telemetry_stats', { timeout: 300_000 });
+      const res = await call({ code });
+      if (get().stationCode !== code) return;
+      statsCache.set(code, res.data.stats);
+      set({ telemetryStats: res.data.stats });
+    } catch { /* Sem estatística: o gráfico segue só com a série. */ }
   },
   setPutIn: (v) => get().setPoints(v, get().takeOut),
   setTakeOut: (v) => get().setPoints(get().putIn, v),

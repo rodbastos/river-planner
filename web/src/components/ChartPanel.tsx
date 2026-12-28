@@ -29,6 +29,7 @@ export default function ChartPanel() {
   const telemetryRange = useStore(s => s.telemetryRange);
   const [zoomed, setZoomed] = useState(false);
   const telemetrySeries = useStore(s => s.telemetrySeries);
+  const telemetryStats = useStore(s => s.telemetryStats);
   const seriesLoading = useStore(s => s.seriesLoading);
   const seriesError = useStore(s => s.seriesError);
   const st = useStore.getState;
@@ -50,8 +51,16 @@ export default function ChartPanel() {
       setZoomed(dz ? (dz.start ?? 0) > 0.5 || (dz.end ?? 100) < 99.5 : false);
     });
     chart.on('brushEnd', (params: any) => {
-      if (st().chartMode === 'telemetry') return;
       const area = params.areas?.[0];
+      // Telemetria: arraste lineX vira zoom no período (eixo temporal → timestamps).
+      if (st().chartMode === 'telemetry') {
+        chart.dispatchAction({ type: 'brush', areas: [] });
+        const r = area?.coordRange;
+        if (r && r[1] - r[0] > 0) {
+          chart.dispatchAction({ type: 'dataZoom', startValue: r[0], endValue: r[1] });
+        }
+        return;
+      }
       if (!area) { setSelection(null); return; }
       let range: [number, number] | null = null;
       if (area.coordRange) {
@@ -88,6 +97,56 @@ export default function ChartPanel() {
           : next ? (ts(next.t) - ts(p.t)) / 3_600_000 : 0;
         return [ts(p.t), dt > 0 ? p.chuva / dt : p.chuva];
       });
+      // Climatologia: segmentos por mês do ano (mediana + banda P10–P90).
+      const vars = telemetryStats?.vars;
+      const tEnd = ts(telemetrySeries[telemetrySeries.length - 1].t);
+      const months: { a: number; b: number; m: number }[] = [];
+      const d0 = new Date(ts(telemetrySeries[0].t));
+      for (let f = new Date(d0.getFullYear(), d0.getMonth(), 1);
+           f.getTime() <= tEnd;
+           f = new Date(f.getFullYear(), f.getMonth() + 1, 1)) {
+        months.push({ a: f.getTime(),
+          b: new Date(f.getFullYear(), f.getMonth() + 1, 0, 23, 45).getTime(),
+          m: f.getMonth() });
+      }
+      const seg = (vals?: (number | null)[]) =>
+        months.flatMap(({ a, b, m }) => {
+          const v = vals?.[m];
+          return v == null ? [] : [[a, v], [b, v]];
+        });
+      const bandSeg = (s?: { p10: (number | null)[]; p90: (number | null)[] }) =>
+        months.flatMap(({ a, b, m }) => {
+          const lo = s?.p10[m], hi = s?.p90[m];
+          return lo == null || hi == null ? []
+            : [{ value: [a, hi - lo], band: [lo, hi] }, { value: [b, hi - lo], band: [lo, hi] }];
+        });
+      const statsSeries: any[] = [];
+      for (const [k, label, axis, color] of [
+        ['cota', 'Cota', 0, '#38bdf8'], ['vazao', 'Vazão', 1, '#52e2c0']] as const) {
+        const s = vars?.[k as 'cota' | 'vazao'];
+        if (!s) continue;
+        statsSeries.push(
+          { name: `__${k}_p10`, type: 'line', stack: `b_${k}`, yAxisIndex: axis,
+            data: seg(s.p10), lineStyle: { opacity: 0 }, showSymbol: false, silent: true },
+          { name: `${label} P10–P90`, type: 'line', stack: `b_${k}`, yAxisIndex: axis,
+            data: bandSeg(s), lineStyle: { opacity: 0 },
+            areaStyle: { color, opacity: 0.13 }, showSymbol: false, silent: true },
+          { name: `${label} mediana`, type: 'line', yAxisIndex: axis, data: seg(s.median),
+            lineStyle: { type: 'dashed', width: 1.5, color, opacity: 0.75 },
+            showSymbol: false, silent: true },
+        );
+      }
+      const allSeries: any[] = [
+        { name: 'Cota (cm)', type: 'line', showSymbol: false, connectNulls: true,
+          yAxisIndex: 0, data: tdata('cota'), sampling: 'lttb',
+          lineStyle: { width: 2, color: '#38bdf8' }, itemStyle: { color: '#38bdf8' } },
+        { name: 'Vazão (m³/s)', type: 'line', showSymbol: false, connectNulls: true,
+          yAxisIndex: 1, data: tdata('vazao'), sampling: 'lttb',
+          lineStyle: { width: 1.5, color: '#52e2c0' }, itemStyle: { color: '#52e2c0' } },
+        { name: 'Chuva (mm/h)', type: 'bar', yAxisIndex: 2, barWidth: 5, sampling: 'max',
+          data: chuvaMmH, itemStyle: { color: '#a78bfa' } },
+        ...statsSeries,
+      ];
       chart.setOption(
         {
           animation: false,
@@ -107,26 +166,31 @@ export default function ChartPanel() {
           ],
           axisPointer: { snap: true },
           tooltip: { trigger: 'axis', confine: true, backgroundColor: '#132632', textStyle: { color: '#fff' },
-            valueFormatter: (v: number) => v == null ? 'Sem dado'
-              : v.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) },
-          legend: { top: 2, textStyle: { color: '#b4c7d0' } },
+            formatter: (params: any[]) => {
+              const items = params.filter(p => p.seriesName && !p.seriesName.startsWith('__'));
+              if (!items.length) return '';
+              const head = new Date(items[0].axisValue).toLocaleDateString('pt-BR',
+                { day: '2-digit', month: 'short', year: 'numeric' });
+              const rows = items.map(p => {
+                const band = p.data?.band as number[] | undefined;
+                const v = band ? `${fmt(band[0])}–${fmt(band[1])}`
+                  : (Array.isArray(p.value) ? p.value[1] : p.value);
+                return `${p.marker} ${p.seriesName}: ${v == null ? 'Sem dado'
+                  : fmt(v as number)}`;
+              });
+              return `${head}<br/>${rows.join('<br/>')}`;
+            } },
+          legend: { top: 2, textStyle: { color: '#b4c7d0' },
+            data: allSeries.map(s => s.name).filter(n => !n.startsWith('__')) },
           dataZoom: [{ type: 'inside', xAxisIndex: 0, moveOnMouseMove: false }],
-          toolbox: { show: false, feature: { dataZoom: { yAxisIndex: 'none' } } },
-          series: [
-            { name: 'Cota (cm)', type: 'line', showSymbol: false, connectNulls: true,
-              yAxisIndex: 0, data: tdata('cota'), sampling: 'lttb',
-              lineStyle: { width: 2, color: '#38bdf8' }, itemStyle: { color: '#38bdf8' } },
-            { name: 'Vazão (m³/s)', type: 'line', showSymbol: false, connectNulls: true,
-              yAxisIndex: 1, data: tdata('vazao'), sampling: 'lttb',
-              lineStyle: { width: 1.5, color: '#52e2c0' }, itemStyle: { color: '#52e2c0' } },
-            { name: 'Chuva (mm/h)', type: 'bar', yAxisIndex: 2, barWidth: 5, sampling: 'max',
-              data: chuvaMmH, itemStyle: { color: '#a78bfa' } },
-          ],
+          brush: { toolbox: [], xAxisIndex: 0,
+            brushStyle: { color: '#ffbf4733', borderColor: '#ffbf47' } },
+          series: allSeries,
         },
         { notMerge: true }
       );
-      chart.dispatchAction({ type: 'takeGlobalCursor', key: 'dataZoomSelect',
-        dataZoomSelectActive: true });
+      chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush',
+        brushOption: { brushType: 'lineX', brushMode: 'single' } });
       setZoomed(false);
       return;
     }
@@ -188,7 +252,7 @@ export default function ChartPanel() {
       { notMerge: true }
     );
     chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: 'lineX', brushMode: 'single' } });
-  }, [profile, chartMode, slopeWindowKm, chartOpen, telemetrySeries]);
+  }, [profile, chartMode, slopeWindowKm, chartOpen, telemetrySeries, telemetryStats]);
 
   useEffect(() => {
     if (chartMode === 'telemetry') return;

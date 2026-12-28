@@ -59,7 +59,16 @@ INV_FIELDS = (
     "codigoestacao", "Estacao_Nome", "Rio_Nome", "Tipo_Estacao",
     "Tipo_Estacao_Telemetrica", "Operando", "Latitude", "Longitude",
     "Municipio_Nome", "UF_Estacao", "Area_Drenagem",
+    "Data_Periodo_Desc_liquida_Inicio", "Data_Periodo_Escala_Inicio",
+    "Data_Periodo_Pluviometro_Inicio",
 )
+# Séries convencionais diárias (endpoint, prefixo dos slots, campo do início no
+# inventário). Registro por mês com slots _01.._31 — histórico de décadas.
+CONV = {
+    "vazao": ("HidroSerieVazao/v1", "Vazao", "Data_Periodo_Desc_liquida_Inicio"),
+    "cota": ("HidroSerieCotas/v1", "Cota", "Data_Periodo_Escala_Inicio"),
+    "chuva": ("HidroSerieChuva/v1", "Chuva", "Data_Periodo_Pluviometro_Inicio"),
+}
 MAX_STATIONS = 15
 
 _cached_token: str | None = None
@@ -258,7 +267,8 @@ def _cache_write(code: str, merged: dict[str, dict], months: set[str]) -> None:
         pts = sorted((p for p in merged.values() if p["t"].startswith(month)),
                      key=lambda p: p["t"])
         batch.set(root.collection("months").document(month), {"points": pts})
-    batch.set(root, {"lastFetch": datetime.now().isoformat(timespec="seconds")})
+    batch.set(root, {"lastFetch": datetime.now().isoformat(timespec="seconds")},
+              merge=True)
     batch.commit()
 
 
@@ -329,3 +339,101 @@ def adopted_series(codes: list[str], rng: str) -> dict[str, list[dict]]:
     else:
         raise ValueError(f"Range inválido: {rng}")
     return {c: _station_series(c, days) for c in codes}
+
+
+def _station_inv(code: str) -> dict:
+    """Registro do inventário cacheado de uma estação (varre os docs por UF)."""
+    try:
+        for doc in _db().collection("ana_inventory").stream():
+            for st in doc.to_dict().get("items") or []:
+                if st.get("codigoestacao") == code:
+                    return st
+    except Exception:
+        pass
+    return {}
+
+
+def _conv_history(code: str, path: str, prefix: str, first_year: int) -> dict:
+    """{(ano, mês): [valores diários]} da série convencional (janelas anuais)."""
+    years = list(range(max(first_year, 1950), date.today().year + 1))
+
+    def fetch(y: int) -> list[dict]:
+        try:
+            return _request(path, {
+                "Código da Estação": code,
+                "Tipo Filtro Data": "DATA_LEITURA",
+                "Data Inicial (yyyy-MM-dd)": f"{y}-01-01",
+                "Data Final (yyyy-MM-dd)": f"{y}-12-31",
+            }).get("items") or []
+        except Exception:
+            return []
+
+    out: dict[tuple[int, int], list[float]] = {}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for items in pool.map(fetch, years):
+            for it in items:
+                dh = it.get("Data_Hora_Dado") or ""
+                if len(dh) < 7:
+                    continue
+                key = (int(dh[:4]), int(dh[5:7]))
+                for dd in range(1, 32):
+                    v = _num(it.get(f"{prefix}_{dd:02d}"))
+                    if v is not None:
+                        out.setdefault(key, []).append(v)
+    return out
+
+
+def _pct(vals: list[float], p: float) -> float | None:
+    if not vals:
+        return None
+    s = sorted(vals)
+    k = (len(s) - 1) * p
+    f, c = math.floor(k), math.ceil(k)
+    return round(s[f] + (s[c] - s[f]) * (k - f), 2)
+
+
+def _climatology(hist: dict, monthly_total: bool) -> dict:
+    """Mediana e P10/P90 por mês do ano. monthly_total (chuva): agrega o
+    total mensal de cada ano antes dos percentis; senão usa valores diários."""
+    by_month: list[list[float]] = [[] for _ in range(12)]
+    for (y, m), vals in hist.items():
+        if monthly_total:
+            by_month[m - 1].append(sum(vals))
+        else:
+            by_month[m - 1].extend(vals)
+    return {
+        "median": [_pct(v, 0.5) for v in by_month],
+        "p10": [_pct(v, 0.1) for v in by_month],
+        "p90": [_pct(v, 0.9) for v in by_month],
+        "years": len({y for y, _ in hist}),
+    }
+
+
+def station_stats(code: str) -> dict:
+    """Climatologia (mediana/P10/P90 mensal) da estação, cacheada 1 ano.
+
+    Usa as séries convencionais diárias (HidroSerieVazao/Cotas/Chuva), que
+    trazem décadas de histórico em registros mensais compactos — um único
+    fetch pesado por estação, gravado em telemetry_cache/{code}.stats.
+    """
+    root = _db().collection("telemetry_cache").document(code)
+    stats = (root.get().to_dict() or {}).get("stats") or {}
+    computed = stats.get("computedAt")
+    if computed and (datetime.now() - datetime.fromisoformat(computed)).days < 365:
+        return stats
+
+    inv = _station_inv(code)
+    kinds = ["chuva"] if inv.get("Tipo_Estacao") == "Pluviometrica" else ["vazao", "cota"]
+    out = {"computedAt": datetime.now().isoformat(timespec="seconds"), "vars": {}}
+    for kind in kinds:
+        path, prefix, period_field = CONV[kind]
+        ini = (inv.get(period_field) or "1950")[:4]
+        hist = _conv_history(code, path, prefix,
+                             int(ini) if ini[:4].isdigit() else 1950)
+        if hist:
+            out["vars"][kind] = _climatology(hist, monthly_total=(kind == "chuva"))
+    try:
+        root.set({"stats": out}, merge=True)
+    except Exception:
+        pass
+    return out

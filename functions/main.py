@@ -146,3 +146,21 @@ def telemetry_series(req: https_fn.CallableRequest) -> dict:
             code=https_fn.FunctionsErrorCode.INTERNAL,
             message=f"Falha ao consultar a ANA: {e}",
         )
+
+
+@https_fn.on_call(timeout_sec=300, secrets=[ana.ANA_SENHA])
+def telemetry_stats(req: https_fn.CallableRequest) -> dict:
+    _require_auth(req)
+    code = (req.data or {}).get("code")
+    if not isinstance(code, str) or not code.isdigit():
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+            message="Expected {code: '<codigo>'}.",
+        )
+    try:
+        return {"stats": ana.station_stats(code)}
+    except Exception as e:
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INTERNAL,
+            message=f"Falha ao consultar a ANA: {e}",
+        )
