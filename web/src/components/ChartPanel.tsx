@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts';
-import { ChevronDown, Info, RadioTower, X, ZoomOut } from 'lucide-react';
+import { ChevronDown, Info, X, ZoomOut } from 'lucide-react';
 import { SLOPE_WINDOWS, useStore } from '../store';
 import { slopeQuality, slopeWindows } from '../lib/geo';
 
@@ -29,6 +29,9 @@ export default function ChartPanel() {
   const telemetryRange = useStore(s => s.telemetryRange);
   const [zoomed, setZoomed] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
+  const rainDaily = useRef(false);
+  const chuvaSwitch = useRef<((daily: boolean) => void) | null>(null);
+  const totalSpanMs = useRef(0);
   const telemetrySeries = useStore(s => s.telemetrySeries);
   const telemetryStats = useStore(s => s.telemetryStats);
   const seriesLoading = useStore(s => s.seriesLoading);
@@ -50,6 +53,13 @@ export default function ChartPanel() {
     chart.on('datazoom', () => {
       const dz = (chart.getOption() as any).dataZoom?.[0];
       setZoomed(dz ? (dz.start ?? 0) > 0.5 || (dz.end ?? 100) < 99.5 : false);
+      // Chuva: alterna mm/h ↔ mm/dia conforme o período visível.
+      const spanFrac = ((dz?.end ?? 100) - (dz?.start ?? 0)) / 100;
+      const daily = spanFrac * totalSpanMs.current > 45 * 86400_000;
+      if (daily !== rainDaily.current) {
+        rainDaily.current = daily;
+        chuvaSwitch.current?.(daily);
+      }
     });
     chart.on('brushEnd', (params: any) => {
       const area = params.areas?.[0];
@@ -138,6 +148,34 @@ export default function ChartPanel() {
               return lo == null || hi == null ? []
                 : [{ value: [t, hi - lo], band: [lo, hi] }];
             });
+      // Chuva: em períodos longos as barras de 15 min se sobrepõem e passam a
+      // impressão errada — agrega em total diário (mm/dia) e alterna com o zoom.
+      const dailyRain = (() => {
+        const byDay = new Map<string, number>();
+        for (const p of telemetrySeries) {
+          if (p.chuva == null) continue;
+          const d = p.t.slice(0, 10);
+          byDay.set(d, (byDay.get(d) ?? 0) + p.chuva);
+        }
+        return [...byDay.entries()].map(([d, v]) => [ts(d + ' 12:00'), v]);
+      })();
+      const totalSpan = ts(telemetrySeries[telemetrySeries.length - 1].t)
+        - ts(telemetrySeries[0].t);
+      totalSpanMs.current = totalSpan;
+      rainDaily.current = totalSpan > 45 * 86400_000;
+      const chuvaProps = (daily: boolean) => daily
+        ? { name: 'Chuva (mm/dia)', data: dailyRain, barWidth: 3 }
+        : { name: 'Chuva (mm/h)', data: chuvaMmH, barWidth: 5 };
+      chuvaSwitch.current = (daily) => {
+        chart.setOption({
+          legend: { data: allSeries.map(s =>
+            s.name.startsWith('Chuva') ? chuvaProps(daily).name : s.name)
+            .filter(n => !n.startsWith('__')) },
+          series: [{ id: 'chuva', ...chuvaProps(daily) }],
+          yAxis: [{}, {}, { name: daily ? 'mm/dia' : 'mm/h' }],
+        });
+      };
+
       const statsSeries: any[] = [];
       for (const [k, label, axis, color] of [
         ['cota', 'Cota', 0, '#38bdf8'], ['vazao', 'Vazão', 1, '#52e2c0']] as const) {
@@ -161,8 +199,8 @@ export default function ChartPanel() {
         { name: 'Vazão (m³/s)', type: 'line', showSymbol: false, connectNulls: true,
           yAxisIndex: 1, data: tdata('vazao'), sampling: 'lttb',
           lineStyle: { width: 1.5, color: '#52e2c0' }, itemStyle: { color: '#52e2c0' } },
-        { name: 'Chuva (mm/h)', type: 'bar', yAxisIndex: 2, barWidth: 5, sampling: 'max',
-          data: chuvaMmH, itemStyle: { color: '#a78bfa' } },
+        { id: 'chuva', type: 'bar', yAxisIndex: 2, sampling: 'max',
+          itemStyle: { color: '#a78bfa' }, ...chuvaProps(rainDaily.current) },
         ...statsSeries,
       ];
       chart.setOption(
@@ -173,13 +211,15 @@ export default function ChartPanel() {
           xAxis: { type: 'time', axisLabel: { hideOverlap: true },
             splitLine: { lineStyle: { color: '#243744' } } },
           yAxis: [
-            { type: 'value', name: 'cota (cm)', scale: true,
+            { type: 'value', name: 'cm', scale: true, nameLocation: 'start',
+              nameMoveOverlap: true, nameGap: 22,
               splitLine: { lineStyle: { color: '#243744' } } },
             { type: 'value', name: 'm³/s', scale: true, position: 'right',
-              splitLine: { show: false } },
+              nameLocation: 'start', splitLine: { show: false } },
             // Barras de chuva penduradas no topo (~1/3 da altura), como hietograma.
             { type: 'value', name: 'mm/h', position: 'right', offset: 52, min: 0,
-              inverse: true, splitLine: { show: false },
+              nameLocation: 'end', inverse: true, splitLine: { show: false },
+              axisLabel: { formatter: (v: number) => String(Math.round(v)) },
               max: (v: { max: number }) => Math.max(v.max, 1) * 3 },
           ],
           axisPointer: { snap: true },
@@ -198,11 +238,13 @@ export default function ChartPanel() {
               });
               return `${head}<br/>${rows.join('<br/>')}`;
             } },
-          legend: { top: 2, type: 'scroll', textStyle: { color: '#b4c7d0' },
+          legend: { top: 2, textStyle: { color: '#b4c7d0' },
             data: allSeries.map(s => s.name).filter(n => !n.startsWith('__')) },
           dataZoom: [{ type: 'inside', xAxisIndex: 0, moveOnMouseMove: false }],
           brush: { toolbox: [], xAxisIndex: 0,
             brushStyle: { color: '#ffbf4733', borderColor: '#ffbf47' } },
+          // Sem isso o ECharts injeta os botões default do brush no canto.
+          toolbox: { show: false },
           series: allSeries,
         },
         { notMerge: true }
@@ -345,12 +387,7 @@ export default function ChartPanel() {
             ? 'Janelas curtas são mais sensíveis a erros de elevação.'
             : 'Arraste no gráfico para analisar um trecho'}</span>}
       </>}
-      <button className="btn ml-auto" aria-pressed={chartMode === 'telemetry'}
-        title="Telemetria — estações fluviométricas da ANA"
-        onClick={() => st().setChartMode(chartMode === 'telemetry' ? 'elevation' : 'telemetry')}>
-        <RadioTower /><span>Telemetria</span>
-      </button>
-      <button className="icon" title="Recolher perfil" onClick={() => st().setChartOpen(false)}><ChevronDown /></button>
+      <button className="icon ml-auto" title="Recolher perfil" onClick={() => st().setChartOpen(false)}><ChevronDown /></button>
     </div>
     <div ref={ref} className="min-h-0 flex-1" />
   </>;

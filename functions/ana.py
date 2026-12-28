@@ -187,13 +187,31 @@ def stations_for_route(coords: list[tuple[float, float]],
     south = min(p[1] for p in pts) - margin
     north = max(p[1] for p in pts) + margin
 
+    ufs = _ufs_for_bbox(west, south, east, north)
+
+    def inv(uf: str) -> list[dict]:
+        try:
+            return _inventory_uf(uf)
+        except Exception:
+            return []  # UF fora do ar não derruba a busca
+
+    # UFs em paralelo — inventário frio custa ~17 s cada em sequência.
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        inventories = dict(zip(ufs, pool.map(inv, ufs)))
+    if ufs and not any(inventories.values()):
+        raise RuntimeError("Inventário da ANA indisponível.")
+
     out = []
-    for uf in _ufs_for_bbox(west, south, east, north):
-        for st in _inventory_uf(uf):
+    for uf in ufs:
+        for st in inventories.get(uf) or []:
             if st.get("Tipo_Estacao_Telemetrica") != "1":
                 continue
             lat, lon = _num(st.get("Latitude")), _num(st.get("Longitude"))
             if lat is None or lon is None:
+                continue
+            # Pre-filtro barato: fora da bbox da rota nem calcula haversine
+            # (era O(estações × pontos da rota) ≈ 9M chamadas — vários segundos).
+            if lon < west or lon > east or lat < south or lat > north:
                 continue
             best, route_km = max_km, None
             for i, p in enumerate(pts):
