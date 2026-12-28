@@ -1,14 +1,29 @@
+import { useState } from 'react';
 import { useStore } from '../store';
 import { parseCoordinates } from '../lib/geoparse';
-import { ArrowUpDown, ChartNoAxesCombined, Check, Crosshair, MapPin, Waves, X } from 'lucide-react';
-import { elevAtKm, elevationGaps, metricsFor } from '../lib/geo';
+import { ChartNoAxesCombined, Check, ChevronDown, Crosshair, Flag, LocateFixed, MapPin, Trash2, Waves, X } from 'lucide-react';
+import nearestPointOnLine from '@turf/nearest-point-on-line';
+import { point as tpoint } from '@turf/helpers';
+import type { Feature, LineString } from 'geojson';
+import { elevAtKm, elevationGaps, hoverDistance, metricsFor } from '../lib/geo';
 import RouteWarning from './RouteWarning';
 import RouteManager from './RouteManager';
 import type { Choice, HydroInfo } from '../lib/hydro';
+import { WAYPOINT_DEFAULT_COLOR, type LonLat } from '../types';
 
 function fmt(v: number | null | undefined, digits = 1, suffix = ''): string {
   if (v == null || Number.isNaN(v)) return '—';
   return v.toLocaleString('pt-BR', { maximumFractionDigits: digits }) + suffix;
+}
+
+const MARKER_COLORS = ['#f59e0b', '#f87171', '#f472b6', '#a78bfa', '#38bdf8', '#52e2c0'];
+
+function markerKm(line: Feature<LineString>, point: LonLat) {
+  const np = nearestPointOnLine(line, tpoint(point), { units: 'kilometers' });
+  if ((np.properties?.dist ?? Infinity) > 2) return null;
+  return line.properties?.bho6
+    ? hoverDistance(line, np.properties!.index, np.geometry.coordinates as LonLat)
+    : np.properties!.location;
 }
 
 function RiverList({ info }: { info: HydroInfo }) {
@@ -35,6 +50,9 @@ export default function SidePanel() {
   const routingError = useStore(s => s.routingError);
   const pending = useStore(s => s.pendingRoute);
   const comparison = useStore(s => s.comparison);
+  const waypoints = useStore(s => s.waypoints);
+  const [pointsOpen, setPointsOpen] = useState(true);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const info = route?.line.properties?.bho6 as HydroInfo | undefined;
   const turn = info?.upstreamFromKm;
   const st = useStore.getState;
@@ -101,9 +119,10 @@ export default function SidePanel() {
 
       <section>
         <h2><MapPin />Pontos da rota
-          <button className="icon ml-auto" disabled={!putIn || !takeOut} title="Inverter pontos"
-            onClick={() => st().setPoints(takeOut, putIn)}><ArrowUpDown /></button>
+          <button className="icon ml-auto" title={pointsOpen ? 'Ocultar campos' : 'Mostrar campos'}
+            aria-expanded={pointsOpen} onClick={() => setPointsOpen(v => !v)}><ChevronDown /></button>
         </h2>
+        {pointsOpen && <>
         <div className="points">
           {(['putIn', 'takeOut'] as const).map(target => {
             const point = target === 'putIn' ? putIn : takeOut;
@@ -175,6 +194,77 @@ export default function SidePanel() {
           <Waves />{routing || (pending ? 'Permitir subida e traçar rota' : choice ? 'Confirmar e traçar rota' : 'Buscar rios na BHO6')}
         </button>
         {choice && <button className="btn mt-2 w-full" onClick={() => st().setPoints(putIn, takeOut)}>Cancelar</button>}
+        </>}
+      </section>
+
+      <section>
+        <h2><Flag />Marcadores
+          <button className="icon ml-auto" title="Adicionar marcadores no mapa"
+            aria-pressed={picking === 'waypoint'} onClick={() => {
+              useStore.setState({ picking: picking === 'waypoint' ? null : 'waypoint' });
+              showMap();
+            }}><Crosshair /></button>
+        </h2>
+        <div className="markers">
+          {waypoints.map((w, i) => {
+            const km = route ? markerKm(route.line, w.point) : null;
+            const open = !!expanded[w.id];
+            const color = w.color ?? WAYPOINT_DEFAULT_COLOR;
+            return <div className="marker" key={w.id}>
+              <div className="marker-head">
+                <button type="button" className="dot" style={{ background: color }} title="Mudar cor"
+                  onClick={() => st().updateWaypoint(w.id, {
+                    color: MARKER_COLORS[(MARKER_COLORS.indexOf(color) + 1) % MARKER_COLORS.length],
+                  })} />
+                <input className="marker-name" value={w.note} placeholder={`Marcador ${i + 1}`}
+                  onChange={e => st().updateWaypoint(w.id, { note: e.target.value })} />
+                {km != null && <span className="marker-km">{fmt(km)} km</span>}
+                <button type="button" className="icon" title={open ? 'Ocultar detalhes' : 'Detalhes'}
+                  aria-expanded={open}
+                  onClick={() => setExpanded(v => ({ ...v, [w.id]: !v[w.id] }))}><ChevronDown /></button>
+              </div>
+              {open && <div className="marker-detail">
+                <form onSubmit={e => {
+                  e.preventDefault();
+                  const field = e.currentTarget.elements.namedItem('coord') as HTMLInputElement;
+                  const c = parseCoordinates(field.value);
+                  if (!c || Math.abs(c[1]) > 90 || Math.abs(c[0]) > 180) {
+                    field.setCustomValidity('Use longitude, latitude ou graus, minutos e segundos.');
+                    field.reportValidity();
+                    return;
+                  }
+                  st().updateWaypoint(w.id, { point: c });
+                  field.blur();
+                }}>
+                  <div className="field">
+                    <input key={w.point.join()} name="coord" aria-label="Coordenadas do marcador"
+                      placeholder="Longitude, latitude"
+                      defaultValue={w.point.map(n => n.toFixed(5)).join(', ')}
+                      onInput={e => e.currentTarget.setCustomValidity('')} />
+                    <button className="icon confirm" title="Aplicar coordenadas"><Check /></button>
+                  </div>
+                </form>
+                <textarea className="marker-obs" value={w.obs ?? ''} rows={2}
+                  placeholder="Observações…" aria-label="Observações do marcador"
+                  onChange={e => st().updateWaypoint(w.id, { obs: e.target.value })} />
+                <div className="marker-colors" role="group" aria-label="Cor do marcador">
+                  {MARKER_COLORS.map(c => <button key={c} type="button" className="swatch"
+                    style={{ background: c }} title={c} aria-pressed={c === color}
+                    onClick={() => st().updateWaypoint(w.id, { color: c })} />)}
+                </div>
+                <div className="marker-actions">
+                  <button type="button" className="btn" onClick={() => {
+                    st().flyTo(w.point);
+                    showMap();
+                  }}><LocateFixed />Ver no mapa</button>
+                  <button type="button" className="btn" onClick={() => st().removeWaypoint(w.id)}>
+                    <Trash2 />Excluir</button>
+                </div>
+              </div>}
+            </div>;
+          })}
+        </div>
+        {!waypoints.length && <p>Use a mira e toque no mapa para anotar corredeiras, acampamentos e pontos de apoio.</p>}
       </section>
       </RouteManager>
     </div>

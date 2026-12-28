@@ -8,7 +8,8 @@ import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
 import { lengthKm, resample, processProfile, SAMPLE_STEP_M, type SlopeScale } from './lib/geo';
-import type { ElevationProfile, LonLat, RouteData, TrackImport } from './types';
+import { WAYPOINT_DEFAULT_COLOR } from './types';
+import type { ElevationProfile, LonLat, RouteData, TrackImport, Waypoint } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
 const VIEW_KEY = 'river-planner:view:v1';
@@ -66,6 +67,7 @@ export interface SessionDoc {
   takeOut: LonLat | null;
   profile: ElevationProfile | null;
   comparison: RouteData | null;
+  waypoints: Waypoint[];
   name: string;
   saved: { id: string; ownerId: string; name: string } | null;
 }
@@ -81,6 +83,14 @@ function readSession(): SessionDoc | null {
       takeOut: s.takeOut ?? null,
       profile: s.profile?.raw?.some((v: number | null) => v != null) ? processProfile(s.route.line, s.profile) : null,
       comparison: s.comparison ?? null,
+      waypoints: Array.isArray(s.waypoints) ? s.waypoints.flatMap((w: Waypoint) =>
+        typeof w?.id === 'string' && Array.isArray(w.point) && w.point.length === 2 &&
+        w.point.every((n) => typeof n === 'number')
+          ? [{ id: w.id, point: [w.point[0], w.point[1]] as LonLat,
+            note: typeof w.note === 'string' ? w.note : '',
+            obs: typeof w.obs === 'string' ? w.obs : undefined,
+            color: typeof w.color === 'string' ? w.color : undefined }]
+          : []) : [],
       name: typeof s.name === 'string' ? s.name : s.route.name ?? '',
       saved: s.saved?.id && s.saved?.ownerId
         ? { id: s.saved.id, ownerId: s.saved.ownerId, name: s.saved.name ?? '' }
@@ -113,6 +123,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   otherLines: Feature<LineString>[];
   putIn: LonLat | null;
   takeOut: LonLat | null;
+  waypoints: Waypoint[];
   profile: ElevationProfile | null;
   profileLoading: boolean;
   profileError: string | null;
@@ -121,7 +132,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
   chartMode: 'elevation' | 'slope';
   chartOpen: boolean;
   sidebarOpen: boolean;
-  picking: 'putIn' | 'takeOut' | null;
+  picking: 'putIn' | 'takeOut' | 'waypoint' | null;
+  mapTarget: { point: LonLat; seq: number } | null;
   candidates: [Candidate[], Candidate[]] | null;
   choice: Choice | null;
   focusPoint: 0 | 1;
@@ -146,6 +158,10 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setRoute: (r: RouteData | null) => void;
   setPutIn: (v: LonLat | null) => void;
   setTakeOut: (v: LonLat | null) => void;
+  addWaypoint: (point: LonLat) => void;
+  updateWaypoint: (id: string, patch: Partial<Omit<Waypoint, 'id'>>) => void;
+  removeWaypoint: (id: string) => void;
+  flyTo: (point: LonLat) => void;
   importTrack: (name: string, text: string) => void;
   loadImport: (imp: TrackImport) => void;
   fetchProfile: () => Promise<void>;
@@ -170,6 +186,8 @@ export const useStore = create<AppState>((set, get) => ({
   otherLines: bootSession?.otherLines ?? [],
   putIn: bootSession?.putIn ?? null,
   takeOut: bootSession?.takeOut ?? null,
+  waypoints: bootSession?.waypoints ?? [],
+  mapTarget: null,
   profile: bootSession?.profile ?? null,
   profileLoading: false,
   profileError: null,
@@ -197,6 +215,16 @@ export const useStore = create<AppState>((set, get) => ({
     nextRequest();
     set({ ...idle, putIn, takeOut, picking: null });
   },
+  addWaypoint: (point) => set({
+    waypoints: [...get().waypoints, { id: crypto.randomUUID(), point, note: '', color: WAYPOINT_DEFAULT_COLOR }],
+  }),
+  updateWaypoint: (id, patch) => set({
+    waypoints: get().waypoints.map((w) => w.id === id ? { ...w, ...patch } : w),
+  }),
+  removeWaypoint: (id) => set({
+    waypoints: get().waypoints.filter((w) => w.id !== id),
+  }),
+  flyTo: (point) => set({ mapTarget: { point, seq: (get().mapTarget?.seq ?? 0) + 1 } }),
   findRivers: async () => {
     const { putIn, takeOut } = get();
     if (!putIn || !takeOut) return;
@@ -277,6 +305,7 @@ export const useStore = create<AppState>((set, get) => ({
       otherLines: imp.otherLines,
       putIn: imp.putIn ? (imp.putIn.geometry.coordinates as LonLat) : null,
       takeOut: imp.takeOut ? (imp.takeOut.geometry.coordinates as LonLat) : null,
+      waypoints: imp.waypoints.map((w) => ({ id: crypto.randomUUID(), color: WAYPOINT_DEFAULT_COLOR, ...w })),
       profile: null,
       selection: null,
       profileError: null,
@@ -332,6 +361,7 @@ export const useStore = create<AppState>((set, get) => ({
       otherLines: [],
       putIn: null,
       takeOut: null,
+      waypoints: [],
       profile: null,
       selection: null,
       profileError: null,
@@ -353,7 +383,7 @@ useStore.subscribe((state, prev) => {
 });
 
 useStore.subscribe((state, prev) => {
-  const keys = ['route', 'otherLines', 'comparison', 'putIn', 'takeOut', 'profile'] as const;
+  const keys = ['route', 'otherLines', 'comparison', 'putIn', 'takeOut', 'profile', 'waypoints'] as const;
   if (keys.every(k => state[k] === prev[k])) return;
   persistSession({
     route: state.route,
@@ -362,5 +392,6 @@ useStore.subscribe((state, prev) => {
     putIn: state.putIn,
     takeOut: state.takeOut,
     profile: state.profile,
+    waypoints: state.waypoints,
   });
 });

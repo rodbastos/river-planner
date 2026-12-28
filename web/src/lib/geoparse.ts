@@ -1,7 +1,7 @@
 import { kml, gpx } from '@tmcw/togeojson';
 import length from '@turf/length';
 import type { Feature, FeatureCollection, LineString, MultiLineString, Point } from 'geojson';
-import type { TrackImport, RouteData } from '../types';
+import type { LonLat, TrackImport, RouteData } from '../types';
 
 export function parseTrackFile(name: string, text: string): TrackImport {
   const doc = new DOMParser().parseFromString(text, 'text/xml');
@@ -65,7 +65,15 @@ export function parseTrackFile(name: string, text: string): TrackImport {
     [putIn, takeOut] = points;
   }
 
-  return { route, putIn, takeOut, otherLines: sorted.slice(1) };
+  const waypoints = points
+    .filter((p) => p !== putIn && p !== takeOut)
+    .map((p) => ({
+      point: p.geometry.coordinates.slice(0, 2) as LonLat,
+      note: String(p.properties?.name ?? ''),
+      obs: p.properties?.description ? String(p.properties.description) : undefined,
+    }));
+
+  return { route, putIn, takeOut, otherLines: sorted.slice(1), waypoints };
 }
 
 export function parseCoordinates(text: string): [number, number] | null {

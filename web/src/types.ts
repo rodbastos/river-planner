@@ -28,6 +28,19 @@ export interface ElevationProfile {
   smooth: number[];
 }
 
+export interface Waypoint {
+  id: string;
+  point: LonLat;
+  /** Short label shown on the map ("corredeira", "acampamento"…). */
+  note: string;
+  /** Longer free-form observations, shown in the detail editor and popup. */
+  obs?: string;
+  /** Marker color; falls back to WAYPOINT_DEFAULT_COLOR when absent. */
+  color?: string;
+}
+
+export const WAYPOINT_DEFAULT_COLOR = '#f59e0b';
+
 export interface RouteMetrics {
   lengthKm: number;
   dropM: number;
@@ -43,4 +56,6 @@ export interface TrackImport {
   putIn: Feature<Point> | null;
   takeOut: Feature<Point> | null;
   otherLines: Feature<LineString>[];
+  /** Remaining named points, to be kept as observation markers. */
+  waypoints: { point: LonLat; note: string; obs?: string }[];
 }

@@ -6,7 +6,7 @@ import { deleteExpedition, listExpeditions, saveExpedition, type Expedition } fr
 import { lengthKm, metricsFor, processProfile, SAMPLE_STEP_M } from '../lib/geo';
 import { downloadText, exportKml } from '../lib/kmlExport';
 import { loadSession, persistSession, useStore } from '../store';
-import type { LonLat, RouteData } from '../types';
+import type { LonLat, RouteData, Waypoint } from '../types';
 
 interface SavedRoute {
   sampleStepM: number;
@@ -16,12 +16,14 @@ interface SavedRoute {
   route: RouteData;
   putIn: LonLat | null;
   takeOut: LonLat | null;
+  waypoints: Waypoint[];
 }
 
 export default function RouteManager({ children }: { children: ReactNode }) {
   const route = useStore(s => s.route);
   const putIn = useStore(s => s.putIn);
   const takeOut = useStore(s => s.takeOut);
+  const waypoints = useStore(s => s.waypoints);
   const routing = useStore(s => s.routing);
   const sampleStepM = useStore(s => s.profile?.sampleStepM ?? 250);
   const [uid, setUid] = useState<string | null>(null);
@@ -30,7 +32,8 @@ export default function RouteManager({ children }: { children: ReactNode }) {
     const st = useStore.getState();
     const doc = loadSession()?.saved;
     return doc && st.route
-      ? { ...doc, route: st.route, putIn: st.putIn, takeOut: st.takeOut, sampleStepM }
+      ? { ...doc, route: st.route, putIn: st.putIn, takeOut: st.takeOut,
+        waypoints: st.waypoints, sampleStepM }
       : null;
   });
   const [library, setLibrary] = useState(() => !loadSession());
@@ -44,8 +47,8 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const label = name?.trim() || '';
   const dirty = saved
     ? label !== saved.name || route !== saved.route || putIn !== saved.putIn || takeOut !== saved.takeOut
-      || sampleStepM !== saved.sampleStepM
-    : !!(label || route || putIn || takeOut);
+      || waypoints !== saved.waypoints || sampleStepM !== saved.sampleStepM
+    : !!(label || route || putIn || takeOut || waypoints.length);
 
   useEffect(() => auth ? onAuthStateChanged(auth, user => {
     setUid(user && !user.isAnonymous ? user.uid : null);
@@ -85,9 +88,10 @@ export default function RouteManager({ children }: { children: ReactNode }) {
       line: item.route, lengthKm: lengthKm(item.route),
       source: routeSource === 'bho6' || routeSource === 'edited' ? routeSource : 'imported',
     };
-    useStore.setState({ route, putIn, takeOut, profile, chartOpen: true });
+    useStore.setState({ route, putIn, takeOut, profile, chartOpen: true,
+      waypoints: item.waypoints ?? [] });
     setSaved({ id: item.id, ownerId: item.ownerId, name: item.name, route, putIn, takeOut,
-      sampleStepM: profile?.sampleStepM ?? 250 });
+      waypoints: item.waypoints ?? [], sampleStepM: profile?.sampleStepM ?? 250 });
     if (profile?.sampleStepM !== SAMPLE_STEP_M) void useStore.getState().fetchProfile();
   }
 
@@ -114,13 +118,14 @@ export default function RouteManager({ children }: { children: ReactNode }) {
     setError('');
     setLibrary(false);
     try {
-      const { profile } = useStore.getState();
+      const { profile, waypoints } = useStore.getState();
       const metrics = profile && metricsFor(route.line, 0, route.lengthKm,
         profile.smooth[0], profile.smooth[profile.smooth.length - 1]);
       const id = await saveExpedition(uid, {
         name: label, route: route.line, routeSource: route.source, putIn, takeOut, profile, metrics,
+        waypoints,
       }, saved?.id);
-      setSaved({ id, ownerId: uid, name: label, route, putIn, takeOut, sampleStepM });
+      setSaved({ id, ownerId: uid, name: label, route, putIn, takeOut, waypoints, sampleStepM });
     } catch (e) {
       setError(`Não foi possível salvar a rota. ${e instanceof Error ? e.message : ''}`);
     } finally { setBusy(null); }
@@ -188,7 +193,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
               disabled={!ownRoute || !!busy || !!routing} onClick={() => void remove(saved)}><Trash2 /></button>}
             <button className="btn" title="Exportar KML" onClick={() => {
               const name = label || 'Rota';
-              downloadText(`${name.replace(/\s+/g, '-')}.kml`, exportKml({ name, line: route.line, putIn, takeOut }));
+              downloadText(`${name.replace(/\s+/g, '-')}.kml`, exportKml({ name, line: route.line, putIn, takeOut, waypoints }));
             }}><Download />KML</button>
           </div>
           <p role="status">{accountHint || (!label ? 'Dê um nome à rota para salvar.'

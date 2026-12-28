@@ -94,10 +94,11 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   map.addLayer({ id: 'points', type: 'circle', source: 'points',
     paint: {
       'circle-radius': 7, 'circle-stroke-width': 2, 'circle-stroke-color': '#fff',
-      'circle-color': ['match', ['get', 'role'], 'putin', '#52e2c0', 'takeout', '#ffbc71', '#f59e0b'],
+      'circle-color': ['match', ['get', 'role'], 'putin', '#52e2c0', 'takeout', '#ffbc71',
+        ['coalesce', ['get', 'color'], '#f59e0b']],
     } });
   map.addLayer({ id: 'pointlabels', type: 'symbol', source: 'points',
-    layout: { 'text-field': ['get', 'label'], 'text-size': 12,
+    layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-max-width': 9,
       'text-offset': [0, -1.2], 'text-anchor': 'bottom' },
     paint: { 'text-color': '#fff', 'text-halo-color': '#000', 'text-halo-width': 1.2 } });
   map.addLayer({ id: 'hoverpt', type: 'circle', source: 'hoverpt',
@@ -162,6 +163,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       const pts = [];
       if (st.putIn) pts.push(tpoint(st.putIn, { role: 'putin', label: 'Put-in' }));
       if (st.takeOut) pts.push(tpoint(st.takeOut, { role: 'takeout', label: 'Take-out' }));
+      st.waypoints.forEach((w, i) =>
+        pts.push(tpoint(w.point, { role: 'waypoint', label: w.note || `${i + 1}`, wpid: w.id, color: w.color })));
       src('points')?.setData(featureCollection(pts));
       src('selection')?.setData(
         st.route && st.selection
@@ -188,11 +191,14 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     });
     const sub = useStore.subscribe((s, prev) => {
       if (!map.getSource('route')) return;
-      if (s.choice !== prev.choice || s.route !== prev.route || s.putIn !== prev.putIn || s.takeOut !== prev.takeOut || s.selection !== prev.selection) {
+      if (s.mapTarget && s.mapTarget !== prev.mapTarget) {
+        map.easeTo({ center: s.mapTarget.point, zoom: Math.max(map.getZoom(), 14), duration: 550 });
+      }
+      if (s.choice !== prev.choice || s.route !== prev.route || s.putIn !== prev.putIn || s.takeOut !== prev.takeOut || s.selection !== prev.selection || s.waypoints !== prev.waypoints) {
         applyData();
         if (s.choice && s.choice !== prev.choice) {
           map.easeTo({ center: s.choice[s.focusPoint].point, zoom: 15 });
-        } else if (s.route !== prev.route || s.selection !== prev.selection || !prev.picking) frame(map);
+        } else if (s.route !== prev.route || s.selection !== prev.selection || (s.waypoints === prev.waypoints && !prev.picking)) frame(map);
       } else if (s.hoverKm !== prev.hoverKm) {
         (map.getSource('hoverpt') as maplibregl.GeoJSONSource).setData(
           s.route && s.hoverKm != null ? tpoint(pointAtKm(s.route.line, s.hoverKm)) : EMPTY
@@ -203,13 +209,22 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     });
     map.on('click', e => {
       setLayers(false);
-      const target = useStore.getState().picking;
+      const st = useStore.getState();
+      const target = st.picking;
       if (target) {
-        const st = useStore.getState();
         const point = e.lngLat.wrap().toArray() as LonLat;
-        if (target === 'putIn') st.setPutIn(point); else st.setTakeOut(point);
-        if (window.matchMedia('(max-width: 760px)').matches) st.setSidebarOpen(true);
+        if (target === 'putIn') st.setPutIn(point);
+        else if (target === 'takeOut') st.setTakeOut(point);
+        else st.addWaypoint(point);
+        if (target !== 'waypoint' && window.matchMedia('(max-width: 760px)').matches) st.setSidebarOpen(true);
+        return;
       }
+      const hit = map.getLayer('points') && map.queryRenderedFeatures(e.point, { layers: ['points'] })
+        .find(f => f.properties?.role === 'waypoint');
+      const w = hit && st.waypoints.find(x => x.id === hit.properties?.wpid);
+      if (w) new maplibregl.Popup({ closeButton: false, className: 'marker-pop', offset: 14, maxWidth: '260px' })
+        .setLngLat(w.point).setText([w.note, w.obs].filter(Boolean).join('\n') || 'Marcador sem observação')
+        .addTo(map);
     });
     const readout = ({ lat, lng }: maplibregl.LngLat) => {
       if (coords.current) coords.current.textContent = `${Math.abs(lat).toFixed(5)}° ${lat < 0 ? 'S' : 'N'}   ${Math.abs(lng).toFixed(5)}° ${lng < 0 ? 'O' : 'L'}`;
@@ -226,6 +241,10 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     map.on('mousemove', (e) => {
       readout(e.lngLat.wrap());
       const st = useStore.getState();
+      const overMarker = !st.picking && !!map.getLayer('points') &&
+        map.queryRenderedFeatures(e.point, { layers: ['points'] })
+          .some(f => f.properties?.role === 'waypoint');
+      map.getCanvas().style.cursor = overMarker ? 'pointer' : '';
       if (!st.route) return;
       const np = nearestPointOnLine(
         st.route.line,
@@ -381,7 +400,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     <button className="floating locate" title={route ? 'Enquadrar rota' : 'Centralizar mapa'}
       onClick={() => mapRef.current && frame(mapRef.current)}><LocateFixed /></button>
     {picking && <button className="toast" onClick={() => useStore.setState({ picking: null })}>
-      Toque no mapa para marcar o {picking === 'putIn' ? 'put-in' : 'take-out'}<X /></button>}
+      {picking === 'waypoint' ? 'Toque no mapa para adicionar marcadores' :
+        `Toque no mapa para marcar o ${picking === 'putIn' ? 'put-in' : 'take-out'}`}<X /></button>}
     {!picking && notice && <button className="toast" onClick={() => useStore.getState().setSidebarOpen(true)}>
       {notice}<ChevronDown /></button>}
     <div className="floating coords"><Crosshair /><span ref={coords} /></div>

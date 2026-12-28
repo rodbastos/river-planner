@@ -100,6 +100,43 @@ dl > div:first-child dd { color: var(--river); }
 .library-row .icon:hover:not(:disabled) { color: #ffaf96; }
 .library small { margin-left: auto; white-space: nowrap; font: 12px var(--mono); color: var(--muted); }
 .library button svg { color: var(--muted); }
+.icon[aria-expanded] svg { transition: transform .15s; }
+.icon[aria-expanded=true] svg { transform: rotate(180deg); }
+.markers { display: grid; gap: 8px; }
+.marker { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 10px 8px; }
+.marker-head { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.marker-head .dot {
+  width: 15px; height: 15px; min-width: 15px; min-height: 15px; padding: 0; flex: none;
+  border-radius: 50%; border: 2px solid #ffffff66;
+}
+.marker-name { flex: 1; min-width: 0; padding: 4px 0; font: 700 13.5px 'Manrope Variable', sans-serif; outline: none; }
+.marker-name::placeholder { color: #90a6b4; font-weight: 600; }
+.marker-km { font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
+.marker-detail { display: grid; gap: 10px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.marker-detail .field { margin-top: 0; }
+.marker-obs {
+  width: 100%; min-height: 54px; resize: vertical; padding: 8px 12px;
+  font: 12px/1.5 'Manrope Variable', sans-serif; color: var(--ink);
+  background: var(--surface); border: 1px solid #304855; border-radius: var(--radius);
+}
+.marker-obs:focus { outline: none; border-color: var(--river); }
+.marker-obs::placeholder { color: #90a6b4; }
+.marker-colors { display: flex; gap: 6px; }
+.marker-colors .swatch {
+  width: 24px; height: 24px; min-width: 0; min-height: 0; padding: 0;
+  border-radius: 50%; border: 2px solid transparent;
+}
+.marker-colors .swatch[aria-pressed=true] { border-color: #fff; box-shadow: 0 0 0 2px var(--surface); }
+.marker-actions { display: flex; gap: 8px; }
+.marker-actions .btn { flex: 1; font-size: 12px; }
+.marker-pop .maplibregl-popup-content {
+  background: var(--surface); color: var(--ink); padding: 10px 14px; white-space: pre-line;
+  font: 600 12px/1.5 'Manrope Variable', sans-serif; border-radius: 8px; box-shadow: var(--shadow);
+}
+.marker-pop.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--surface); }
+.marker-pop.maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--surface); }
+.marker-pop.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--surface); }
+.marker-pop.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--surface); }
 
 .map { position: relative; height: 100%; background: radial-gradient(ellipse at top, #31575a, var(--base)); }
 .map[data-picking=true] canvas { cursor: crosshair; }

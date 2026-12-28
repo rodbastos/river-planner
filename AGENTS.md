@@ -62,9 +62,15 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   funde no último) e `slopeFeatures` fatia a geometria original por trecho mantendo os vértices,
   com `band` 0–4. Escala absoluta fixa (0,5/1/2/5 m/km) ou relativa (frações 20–80% do máximo do rio).
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
+- **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
+  'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique
+  num marcador abre popup com a nota; lista no painel permite editar nota, expandir para editar
+  coordenadas e cor (`updateWaypoint`), localizar (`flyTo`/`mapTarget`) e excluir. Pontos nomeados de
+  KML/GPX viram marcadores na importação e saem como Placemarks no export. Persistem na sessão e na
+  expedição (`expeditions.waypoints`).
 - **Sessão**: `localStorage` guarda a visão do mapa (`river-planner:view:v1`, gravada no `moveend`)
-  e a rota em edição (`river-planner:session:v1` — rota, otherLines, comparison, pontos, perfil, nome
-  e vínculo com expedição salva). Ambas são restauradas na abertura: a visão vence o `frame` inicial
+  e a rota em edição (`river-planner:session:v1` — rota, otherLines, comparison, pontos, perfil,
+  marcadores, nome e vínculo com expedição salva). Ambas são restauradas na abertura: a visão vence o `frame` inicial
   da rota (ResizeObserver pula o primeiro notify quando há visão salva) e, sem perfil persistido,
   `fetchProfile` roda quando o auth resolve.
 

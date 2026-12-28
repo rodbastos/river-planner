@@ -3,7 +3,7 @@ import {
 } from 'firebase/firestore';
 import type { Feature, LineString } from 'geojson';
 import { db } from './firebase';
-import type { ElevationProfile, RouteMetrics } from '../types';
+import type { ElevationProfile, RouteMetrics, Waypoint } from '../types';
 
 /**
  * Firestore does not support nested arrays, so GeoJSON coordinates
@@ -17,6 +17,7 @@ export interface ExpeditionDoc {
   routeSource: string;
   putIn: [number, number] | null;
   takeOut: [number, number] | null;
+  waypoints?: Waypoint[];
   metrics: RouteMetrics | null;
   routeJson: string;
   profileJson?: string | null;
@@ -26,11 +27,12 @@ export interface Expedition extends Omit<ExpeditionDoc, 'routeJson' | 'profileJs
   id: string;
   route: Feature<LineString>;
   profile: ElevationProfile | null;
+  waypoints: Waypoint[];
 }
 
 export async function saveExpedition(
   ownerId: string,
-  data: Pick<Expedition, 'name' | 'route' | 'routeSource' | 'putIn' | 'takeOut' | 'metrics' | 'profile'>,
+  data: Pick<Expedition, 'name' | 'route' | 'routeSource' | 'putIn' | 'takeOut' | 'metrics' | 'profile' | 'waypoints'>,
   id?: string
 ) {
   if (!db) throw new Error('Firestore não configurado.');
@@ -66,6 +68,7 @@ export async function listExpeditions(ownerId: string): Promise<Expedition[]> {
       id: d.id,
       route: JSON.parse(data.routeJson) as Feature<LineString>,
       profile: data.profileJson ? JSON.parse(data.profileJson) : null,
+      waypoints: data.waypoints ?? [],
     };
   }).sort((a, b) => modified(b) - modified(a));
 }
