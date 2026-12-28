@@ -21,10 +21,10 @@ const VIEW_KEY = 'river-planner:view:v1';
 const SESSION_KEY = 'river-planner:session:v1';
 const HIDDEN_KEY = 'river-planner:hidden-images:v1';
 export const SLOPE_WINDOWS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
-// Free tiers mensais por SKU: Nearby Search Pro = 5.000, Place Photos (media) = 1.000.
-// Atingir qualquer um pausa o Places — trava a busca, não o que já foi carregado.
-export const GMAPS_SEARCH_LIMIT = 5000;
-export const GMAPS_MEDIA_LIMIT = 1000;
+// Limites com margem sob os free tiers por SKU (5.000 e 1.000/mês) — o
+// Monitoring atrasa ~1-4 min, então pausar antes evita estourar pra área paga.
+export const GMAPS_SEARCH_LIMIT = 4800;
+export const GMAPS_MEDIA_LIMIT = 950;
 // Places busca num raio fixo e pequeno — o seletor do painel vale só pro Commons.
 const GMAPS_RADIUS_M = 250;
 

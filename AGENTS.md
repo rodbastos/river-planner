@@ -130,8 +130,9 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   (`serviceruntime.googleapis.com/api/request_count`, `service=places.googleapis.com`
   agrupado por `method`) — exige a API `monitoring.googleapis.com` ativa e
   `roles/monitoring.viewer` na SA das functions. Free tiers por SKU hardcoded em
-  `store.ts`: `GMAPS_SEARCH_LIMIT = 5000` (Nearby Search Pro) e `GMAPS_MEDIA_LIMIT = 1000`
-  (Place Details Photos) — ao atingir qualquer um, `fetchImages` pausa o Places
+  `store.ts`: `GMAPS_SEARCH_LIMIT = 4800` e `GMAPS_MEDIA_LIMIT = 950` — margem sob
+  os free tiers reais (5.000 Nearby Search Pro / 1.000 Place Photos), porque o
+  Monitoring atrasa ~1-4 min — ao atingir qualquer um, `fetchImages` pausa o Places
   (só Commons) e a toolbar mostra os dois contadores com "pausado". Se a function
   falhar, o uso fica `null` e o Places segue ativo (fail-open).
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
