@@ -107,21 +107,32 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   Períodos: 7/14/30 dias e 12 meses (padrão).
 - **Imagens**: modo `images` do painel inferior (botão na TopBar, visível com pontos na rota) →
   `lib/commons.ts/searchCommonsImages` consulta o MediaWiki Action API do Wikimedia Commons
-  (`generator=geosearch`, ns 6, `iiprop=url|mime|extmetadata`, `origin=*` para CORS; raio máx. 10 km)
+  (`generator=geosearch`, ns 6, `iiprop=url|mime|extmetadata`, `origin=*` para CORS; raio máx. 10 km),
+  `lib/flickr.ts/searchFlickrPhotos` busca fotos no `flickr.photos.search` (REST
+  `api.flickr.com/services/rest`, `format=json&nojsoncallback=1`, `has_geo`, raio em km máx. 32 —
+  mesmo valor do seletor, `sort=interestingness-desc`, `extras` trazem `url_m/z/l`, geo, data,
+  autor e `license` numérica mapeada no código; exige `VITE_FLICKR_API_KEY` — sem ela a fonte
+  some do seletor, como o Places; erros da API vêm em HTTP 200 com `"stat":"fail"`, code 100/96/97
+  = chave inválida),
+  `lib/inat.ts/searchInatPhotos` busca observações com foto na API v1 do iNaturalist
+  (`/observations?photos=true&geo=true`, raio em km — mesmo valor do seletor, `order_by=votes`,
+  `per_page` 200, `locale=pt-BR` para nome comum do táxon; thumb/full trocam `/square.` por
+  `/medium.` 500 px e `/large.` 1024 px na URL da foto; API pública sem chave)
   e `lib/gmaps.ts/searchPlacesPhotos` busca fotos de lugares no Places API (New):
   `places:searchNearby` (POST com `X-Goog-FieldMask`, raio fixo de 250 m,
   `rankPreference DISTANCE`) + 1 foto por lugar (máx. 3 por ponto)
   servidas por `/{photo}/media?maxWidthPx=` direto no `<img>` (o endpoint redireciona à
   imagem; cada load é um media call tarifado). Exige `VITE_GOOGLE_MAPS_API_KEY` com Places (New)
-  ativada e billing — sem a chave só o Commons aparece. Itens são `GeoPhoto` (`source`/`id`
-  string: `commons:<pageid>` ou `g:<photo-name>`). Centros de busca: put-in (`wpid 'putin'`),
+  ativada e billing — sem a chave só Commons e iNaturalist aparecem. Itens são `GeoPhoto` (`source`/`id`
+  string: `commons:<pageid>`, `g:<photo-name>`, `inat:<obsid>` ou `flickr:<photoid>`). Centros de busca: put-in (`wpid 'putin'`),
   marcadores e take-out (`'takeout'`). Resultados ficam em
   `images` na store (lista plana, dedupe por `pageId`; cada foto ganha `wpid`/`dist` do ponto mais
-  próximo; caches separados em memória: Commons por coordenada+raio do seletor e
-  Google só por coordenada — trocar o raio refaz só a busca do Commons e não gasta
+  próximo; caches separados em memória: Commons, iNaturalist e Flickr por coordenada+raio do seletor e
+  Google só por coordenada — trocar o raio não gasta
   a cota do Places); ponto/raio alterado com o painel aberto refaz a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
   única ordenada por ponto+distância, com badge colorido do ponto em cada card, filtro por
-  ponto e raio (500 m–10 km), lightbox com "Ver no mapa"/link pro Commons e botão que cria um
+  ponto, fonte (`imageSource` na store — também filtra os pontos do source `photos` no mapa)
+  e raio (500 m–10 km), lightbox com "Ver no mapa"/link pro Commons e botão que cria um
   marcador comum na coordenada da foto (nota=título, obs=data/autor/licença/URL). O X em cada card
   oculta a foto (`hiddenImages` na store, persistido em `river-planner:hidden-images:v1`).
   As posições das fotos vão para o source `photos` no mapa (popup com thumbnail). Fechar o

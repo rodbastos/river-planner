@@ -247,6 +247,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       if (st.chartMode === 'images' && st.chartOpen && st.images) {
         for (const p of st.images) {
           if (st.imageWaypointId && p.wpid !== st.imageWaypointId) continue;
+          if (st.imageSource && p.source !== st.imageSource) continue;
           const wlabel = p.wpid === 'putin' ? 'Put-in'
             : p.wpid === 'takeout' ? 'Take-out'
             : st.waypoints.find(w => w.id === p.wpid)?.note ?? '';
@@ -281,6 +282,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       if (s.telemetryStations !== prev.telemetryStations || s.stationCode !== prev.stationCode ||
           s.chartMode !== prev.chartMode) applyTelemetry();
       if (s.images !== prev.images || s.imageWaypointId !== prev.imageWaypointId ||
+          s.imageSource !== prev.imageSource ||
           s.chartMode !== prev.chartMode || s.chartOpen !== prev.chartOpen ||
           s.waypoints !== prev.waypoints) applyImages();
     });

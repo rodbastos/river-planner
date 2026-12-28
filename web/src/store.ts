@@ -11,6 +11,8 @@ import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
 import { searchCommonsImages } from './lib/commons';
 import { searchPlacesPhotos, gmapsEnabled } from './lib/gmaps';
+import { searchInatPhotos } from './lib/inat';
+import { searchFlickrPhotos, flickrEnabled } from './lib/flickr';
 import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
   SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
@@ -186,6 +188,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
   imageRadius: number;
   /** Filtro do painel: null = todos os pontos. */
   imageWaypointId: string | null;
+  /** Filtro do painel por fonte: null = todas. */
+  imageSource: GeoPhoto['source'] | null;
   /** Fotos ocultadas pelo usuário (ids), persistidas em localStorage. */
   hiddenImages: Set<string>;
   /** Chamadas Google no mês (Firestore api_usage/gmaps); null = não carregado. */
@@ -224,6 +228,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   fetchImages: (force?: boolean) => Promise<void>;
   setImageRadius: (m: number) => void;
   setImageWaypoint: (id: string | null) => void;
+  setImageSource: (s: GeoPhoto['source'] | null) => void;
   loadGmapsUsage: () => Promise<void>;
   setSidebarOpen: (v: boolean) => void;
   setRoute: (r: RouteData | null) => void;
@@ -248,6 +253,9 @@ const telemetryReset = { telemetryStations: null, telemetryLoading: false, telem
 const seriesCache = new Map<string, TelemetrySample[]>();
 const statsCache = new Map<string, TelemetryStats>();
 const commonsCache = new Map<string, GeoPhoto[]>();
+// Mesma chave do Commons (coordenada+raio) — iNaturalist e Flickr usam o raio do seletor.
+const inatCache = new Map<string, GeoPhoto[]>();
+const flickrCache = new Map<string, GeoPhoto[]>();
 // Google separado: chave sem raio (GMAPS_RADIUS_M é fixo) — trocar o raio do
 // seletor refaz só a busca do Commons, não gasta a cota do Places.
 const gmapsCache = new Map<string, GeoPhoto[]>();
@@ -292,6 +300,7 @@ export const useStore = create<AppState>((set, get) => ({
   imagesError: null,
   imageRadius: 5000,
   imageWaypointId: null,
+  imageSource: null,
   hiddenImages: loadHidden(),
   gmapsUsage: null,
   ...bootLayers,
@@ -469,6 +478,7 @@ export const useStore = create<AppState>((set, get) => ({
   }),
   setImageRadius: (v) => set({ imageRadius: v }),
   setImageWaypoint: (id) => set({ imageWaypointId: id }),
+  setImageSource: (v) => set({ imageSource: v }),
   loadGmapsUsage: async () => {
     if (!fns) return;
     try {
@@ -498,9 +508,27 @@ export const useStore = create<AppState>((set, get) => ({
     const gBlocked = gmapsEnabled && u != null &&
       (u.search >= GMAPS_SEARCH_LIMIT || u.media >= GMAPS_MEDIA_LIMIT);
     const gOk = gmapsEnabled && !gBlocked;
-    let failed = 0, gDenied = false;
+    let failed = 0, gDenied = false, inatFailed = false, fDenied = false, flickrFailed = false;
     const lists = await Promise.all(centers.map(async (c) => {
       const key = `${c.point[0]},${c.point[1]}|${imageRadius}`;
+      // iNaturalist e Flickr em paralelo com catch próprio — falha da API não derruba o ponto.
+      const cached = !force && inatCache.get(key);
+      const inatP = cached
+        ? Promise.resolve(cached)
+        : searchInatPhotos(c.point, imageRadius)
+            .then(r => { inatCache.set(key, r); return r; })
+            .catch(() => { inatFailed = true; return [] as GeoPhoto[]; });
+      const fCached = flickrEnabled && !force ? flickrCache.get(key) : undefined;
+      const flickrP = !flickrEnabled
+        ? Promise.resolve([] as GeoPhoto[])
+        : fCached
+          ? Promise.resolve(fCached)
+          : searchFlickrPhotos(c.point, imageRadius)
+              .then(r => { flickrCache.set(key, r); return r; })
+              .catch(e => {
+                if (/inválid/.test((e as Error).message)) fDenied = true; else flickrFailed = true;
+                return [] as GeoPhoto[];
+              });
       try {
         let gPhotos = gOk && !force ? gmapsCache.get(`${c.point[0]},${c.point[1]}`) : undefined;
         if (gOk && !gPhotos) {
@@ -513,8 +541,8 @@ export const useStore = create<AppState>((set, get) => ({
           commons = await searchCommonsImages(c.point, imageRadius);
           commonsCache.set(key, commons);
         }
-        return [...(gPhotos ?? []), ...commons];
-      } catch { failed++; return []; }
+        return [...(gPhotos ?? []), ...commons, ...await inatP, ...await flickrP];
+      } catch { failed++; return [...await inatP, ...await flickrP]; }
     }));
     if (id !== imagesReq) return;
     const seen = new Set<string>();
@@ -538,6 +566,9 @@ export const useStore = create<AppState>((set, get) => ({
           : failed ? `Sem resposta para ${failed} ${failed === 1 ? 'ponto' : 'pontos'}.` : null,
         gDenied ? 'Google Places: verifique a chave (API ativada e billing).' : null,
         gBlocked ? 'Google Places pausado: limite mensal gratuito atingido.' : null,
+        inatFailed ? 'iNaturalist sem resposta.' : null,
+        fDenied ? 'Flickr: verifique VITE_FLICKR_API_KEY.' : null,
+        flickrFailed ? 'Flickr sem resposta.' : null,
       ].filter(Boolean).join(' ') || null });
   },
   flyTo: (point) => set({ mapTarget: { point, seq: (get().mapTarget?.seq ?? 0) + 1 } }),
@@ -727,6 +758,7 @@ export const useStore = create<AppState>((set, get) => ({
       imagesLoading: false,
       imagesError: null,
       imageWaypointId: null,
+      imageSource: null,
     });
   },
 }));

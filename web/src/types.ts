@@ -65,11 +65,11 @@ export const WAYPOINT_DEFAULT_COLOR = '#f59e0b';
 
 export type ChartMode = 'elevation' | 'slope' | 'telemetry' | 'images';
 
-/** Foto georreferenciada (Wikimedia Commons ou Google Places) próxima a um ponto. */
+/** Foto georreferenciada (Wikimedia Commons, Google Places, iNaturalist ou Flickr) próxima a um ponto. */
 export interface GeoPhoto {
-  /** 'commons:<pageid>' ou 'g:<photo-name>'. */
+  /** 'commons:<pageid>', 'g:<photo-name>', 'inat:<obsid>' ou 'flickr:<photoid>'. */
   id: string;
-  source: 'commons' | 'places';
+  source: 'commons' | 'places' | 'inat' | 'flickr';
   /** Título limpo (sem "File:" nem extensão). */
   name: string;
   /** Miniatura (~480 px). */

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronDown, ExternalLink, LocateFixed, MapPinPlus, RefreshCw, X } from 'lucide-react';
 import { useStore, GMAPS_SEARCH_LIMIT, GMAPS_MEDIA_LIMIT } from '../store';
 import { gmapsEnabled } from '../lib/gmaps';
+import { flickrEnabled } from '../lib/flickr';
 import { thumbAt } from '../lib/commons';
 import { WAYPOINT_DEFAULT_COLOR, type GeoPhoto } from '../types';
 
@@ -21,6 +22,7 @@ export default function ImagesPanel() {
   const error = useStore(s => s.imagesError);
   const radius = useStore(s => s.imageRadius);
   const filter = useStore(s => s.imageWaypointId);
+  const source = useStore(s => s.imageSource);
   const usage = useStore(s => s.gmapsUsage);
   const [sel, setSel] = useState<GeoPhoto | null>(null);
   const st = useStore.getState;
@@ -39,6 +41,7 @@ export default function ImagesPanel() {
     { label: w.note || `Marcador ${i + 1}`, color: w.color ?? WAYPOINT_DEFAULT_COLOR }));
   if (takeOut) markers.set('takeout', { label: 'Take-out', color: '#ffbc71' });
   const photos = (images ?? []).filter(p => !filter || p.wpid === filter);
+  const visible = photos.filter(p => !source || p.source === source);
   const selMarker = sel?.wpid ? markers.get(sel.wpid) : undefined;
 
   return <>
@@ -51,6 +54,14 @@ export default function ImagesPanel() {
           <option key={w.id} value={w.id}>{w.note || `Marcador ${i + 1}`}</option>)}
         {takeOut && <option value="takeout">Take-out</option>}
       </select>
+      <select aria-label="Fonte" value={source ?? ''}
+        onChange={e => st().setImageSource((e.target.value || null) as GeoPhoto['source'] | null)}>
+        <option value="">Todas as fontes</option>
+        <option value="commons">Wikimedia Commons</option>
+        <option value="inat">iNaturalist</option>
+        {flickrEnabled && <option value="flickr">Flickr</option>}
+        {gmapsEnabled && <option value="places">Google Maps</option>}
+      </select>
       <select aria-label="Raio de busca" value={radius}
         onChange={e => st().setImageRadius(Number(e.target.value))}>
         {RADII.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -58,15 +69,15 @@ export default function ImagesPanel() {
       <button className="icon" title="Buscar novamente" disabled={loading}
         onClick={() => st().fetchImages(true)}><RefreshCw /></button>
       <span>{loading ? 'Buscando fotos…'
-        : error ?? (images ? `${photos.length} ${photos.length === 1 ? 'foto' : 'fotos'} · Commons ${photos.filter(p => p.source === 'commons').length} · Google ${photos.filter(p => p.source === 'places').length}` : '')
+        : error ?? (images ? `${visible.length} ${visible.length === 1 ? 'foto' : 'fotos'} · Commons ${photos.filter(p => p.source === 'commons').length} · iNat ${photos.filter(p => p.source === 'inat').length} · Flickr ${photos.filter(p => p.source === 'flickr').length} · Google ${photos.filter(p => p.source === 'places').length}` : '')
         }{gmapsEnabled && usage != null &&
           ` · Google ${usage.search >= GMAPS_SEARCH_LIMIT || usage.media >= GMAPS_MEDIA_LIMIT ? 'pausado ' : ''}${usage.search}/${GMAPS_SEARCH_LIMIT} buscas · ${usage.media}/${GMAPS_MEDIA_LIMIT} fotos`}</span>
       <button className="icon ml-auto" title="Recolher"
         onClick={() => st().setChartOpen(false)}><ChevronDown /></button>
     </div>
     <div className="images">
-      {!!photos.length && <div className="img-grid">
-        {photos.map(p => {
+      {!!visible.length && <div className="img-grid">
+        {visible.map(p => {
           const m = p.wpid ? markers.get(p.wpid) : undefined;
           return <div key={p.id} className="img-card">
             <button className="img-open" title={`${p.name} · ${m?.label ?? ''}`}
@@ -81,9 +92,9 @@ export default function ImagesPanel() {
           </div>;
         })}
       </div>}
-      {images && !photos.length && !loading && <p>
-        Nenhuma foto georreferenciada num raio de {distLabel(radius)} dos pontos.
-        Tente ampliar o raio.
+      {images && !visible.length && !loading && <p>
+        Nenhuma foto {source ? 'da fonte selecionada ' : ''}georreferenciada num raio
+        de {distLabel(radius)} dos pontos. Tente ampliar o raio.
       </p>}
     </div>
     {sel && <div className="lightbox" onClick={() => setSel(null)}>
@@ -108,7 +119,9 @@ export default function ImagesPanel() {
             <button className="btn" onClick={() => { st().flyTo(sel.point); setSel(null); }}>
               <LocateFixed />Ver no mapa</button>
             <a className="btn" href={sel.page} target="_blank" rel="noopener noreferrer">
-              <ExternalLink />{sel.source === 'commons' ? 'Wikimedia Commons' : 'Google Maps'}</a>
+              <ExternalLink />{sel.source === 'commons' ? 'Wikimedia Commons'
+                : sel.source === 'inat' ? 'iNaturalist'
+                : sel.source === 'flickr' ? 'Flickr' : 'Google Maps'}</a>
             <button className="icon" title="Fechar" onClick={() => setSel(null)}><X /></button>
           </div>
         </figcaption>
