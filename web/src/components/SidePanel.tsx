@@ -12,12 +12,12 @@ function fmt(v: number | null | undefined, digits = 1, suffix = ''): string {
 }
 
 function RiverList({ info }: { info: HydroInfo }) {
-  return <dl>
+  return <>
     {info.rivers.map(({ name, km, upstream }, i) => <div key={i}>
       <dt>{info.upstreamFromKm != null && (upstream ? 'Subida · ' : 'Descida · ')}{name}</dt>
       <dd>{km < 0.01 ? fmt(km * 1000, 1, ' m') : fmt(km, 2, ' km')}</dd>
     </div>)}
-  </dl>;
+  </>;
 }
 
 export default function SidePanel() {
@@ -71,7 +71,16 @@ export default function SidePanel() {
             'Linha reta': fmt(metrics.straightKm, 1, ' km'),
             'Sinuosidade': fmt(metrics.sinuosity, 2),
           }).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+          {info && !selection && <>
+            {info.rivers.length > 1 && <RiverList info={info} />}
+            <div><dt>Área de drenagem</dt><dd>{fmt(info.areas[0], 0)} → {fmt(info.areas[1], 0)} km²</dd></div>
+          </>}
         </dl>
+        {info && <>
+          <RouteWarning route={route!} />
+          {turn != null && <p>O tracejado laranja indica subida. No gráfico, a declividade negativa indica subida.</p>}
+          {comparison && <p>Importado (tracejado): {fmt(comparison.lengthKm, 2)} km · diferença de {fmt(route!.lengthKm - comparison.lengthKm, 2)} km</p>}
+        </>}
         {profileLoading && <p role="status">Extraindo perfil do Copernicus DEM…</p>}
         {profileError && <p role="alert">{profileError} <button className="underline" onClick={() => void st().fetchProfile()}>Tentar novamente</button></p>}
         {profile && <>
@@ -88,16 +97,6 @@ export default function SidePanel() {
             </p>;
           })()}
         </>}
-      </section>}
-
-      {info && route && <section>
-        <h2><Waves />BHO6 · {info.reaches} trechos</h2>
-        <RouteWarning route={route} />
-        <RiverList info={info} />
-        {turn != null && <p>O tracejado laranja indica subida. No gráfico, a declividade negativa indica subida.</p>}
-        <p>Área de drenagem · put-in → take-out</p>
-        <strong>{fmt(info.areas[0], 0)} → {fmt(info.areas[1], 0)} km²</strong>
-        {comparison && <p>Importado (tracejado): {fmt(comparison.lengthKm, 2)} km · diferença de {fmt(route!.lengthKm - comparison.lengthKm, 2)} km</p>}
       </section>}
 
       <section>
@@ -162,7 +161,7 @@ export default function SidePanel() {
         {routingError && <p role="alert">{routingError}</p>}
         {pending && <div role="alert" className="mt-4 border-l-2 border-amber-400 pl-3">
           <strong>Esta rota exige remar contra a correnteza.</strong>
-          <RiverList info={pending.info} />
+          <dl><RiverList info={pending.info} /></dl>
           <p>Escolha outro desembarque ou confirme a subida.</p>
         </div>}
         <button className="primary mt-4 w-full" disabled={!putIn || !takeOut || !!routing}
