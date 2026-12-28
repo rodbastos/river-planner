@@ -1,7 +1,7 @@
 import { useStore } from '../store';
 import { parseCoordinates } from '../lib/geoparse';
 import { ArrowUpDown, ChartNoAxesCombined, Check, Crosshair, MapPin, Waves, X } from 'lucide-react';
-import { elevAtKm, metricsFor } from '../lib/geo';
+import { elevAtKm, elevationGaps, metricsFor } from '../lib/geo';
 import RouteWarning from './RouteWarning';
 import RouteManager from './RouteManager';
 import type { Choice, HydroInfo } from '../lib/hydro';
@@ -76,8 +76,17 @@ export default function SidePanel() {
         {profileError && <p role="alert">{profileError} <button className="underline" onClick={() => void st().fetchProfile()}>Tentar novamente</button></p>}
         {profile && <>
           <p>Copernicus DEM GLO-30 · {profile.distKm.length} amostras · passo de {profile.sampleStepM ?? 250} m</p>
-          {profile.raw.some(v => v == null) &&
-            <p role="alert">Há lacunas no modelo de elevação. O perfil tratado inclui alturas interpoladas.</p>}
+          {(() => {
+            const gaps = elevationGaps(profile);
+            if (!gaps.missing) return null;
+            const pct = gaps.missing / gaps.total * 100;
+            const ranges = gaps.ranges.map(([a, b]) =>
+              b - a < 0.01 ? `km ${fmt(a)}` : `km ${fmt(a)}–${fmt(b)}`).join('; ');
+            return <p role="alert">
+              {gaps.missing} {gaps.missing === 1 ? 'amostra sem dado' : 'amostras sem dado'} ({fmt(pct)}%) —
+              alturas interpoladas em {ranges}. A declividade nesses trechos é estimada.
+            </p>;
+          })()}
         </>}
       </section>}
 

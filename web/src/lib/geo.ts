@@ -249,6 +249,24 @@ export function slopeWindows(profile: ElevationProfile, windowKm: number) {
   });
 }
 
+/** Locate runs of missing DEM samples, as km ranges covering each gap. */
+export function elevationGaps(profile: ElevationProfile) {
+  const ranges: [number, number][] = [];
+  const halfStep = (profile.sampleStepM ?? 250) / 2000;
+  let start = -1;
+  const close = (end: number) => ranges.push([
+    Math.max(0, profile.distKm[start] - halfStep),
+    Math.min(profile.distKm[profile.distKm.length - 1], profile.distKm[end] + halfStep),
+  ]);
+  profile.raw.forEach((v, i) => {
+    if (v == null) { if (start < 0) start = i; }
+    else if (start >= 0) { close(i - 1); start = -1; }
+  });
+  if (start >= 0) close(profile.raw.length - 1);
+  const missing = profile.raw.filter(v => v == null).length;
+  return { missing, total: profile.raw.length, ranges };
+}
+
 /** A descriptive residual, not a statistical error bound on the gradient. */
 export function slopeQuality(profile: ElevationProfile, a: number, b: number) {
   const raw = profile.raw;

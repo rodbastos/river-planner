@@ -11,7 +11,7 @@ const { outputFiles } = await build({
 });
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`;
 const { snap, trace, resample, processElevations, straightKm,
-  processProfile, slopeWindows, slopeStretches, slopeFeatures, slopeQuality,
+  processProfile, slopeWindows, slopeStretches, slopeFeatures, slopeQuality, elevationGaps,
   lowOsmCoverage, lengthKm, pointAtKm, refineRoute, refineNewRoute, originSummary } = await import(moduleUrl);
 
 const area = [-0.01, -0.01, 0.01, 0.01];
@@ -50,6 +50,11 @@ test('legacy profiles discard lateral minima and use centreline elevations', () 
   assert.deepEqual(slopeQuality(profile, 0.25, 1), { count: 4, missing: 0, deviation: 0 });
   assert.deepEqual(slopeQuality({ ...profile, raw: [12, 15, null, 10, 14, 15] }, 0.25, 1),
     { count: 3, missing: 1, deviation: 3 });
+  const gaps = elevationGaps({ distKm, raw: [1, null, null, 4, 5, null], sampleStepM: 250 });
+  assert.equal(gaps.missing, 3);
+  assert.equal(gaps.total, 6);
+  assert.ok(Math.abs(gaps.ranges[0][0] - 0.125) < 1e-8 && Math.abs(gaps.ranges[0][1] - 0.625) < 1e-8);
+  assert.ok(Math.abs(gaps.ranges[1][0] - 1.125) < 1e-8 && gaps.ranges[1][1] === 1.25);
 });
 
 test('warn only for known OSM coverage below 90% of the route distance', () => {
