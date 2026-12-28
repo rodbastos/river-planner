@@ -18,8 +18,8 @@ export interface HydroInfo {
 }
 
 export type Choice = [Candidate, Candidate];
-export type Overlay = LonLat[][][];
-export type View = { bounds: [number, number, number, number]; zoom: number };
+export type Overlay = { named: { name: string; line: LonLat[]; rank: number }[]; unnamed: LonLat[][][] };
+export type View = { bounds: [number, number, number, number]; zoom: number; labelsOnly: boolean };
 export type Queries = {
   snap: { input: LonLat; output: Candidate[] };
   trace: { input: Choice; output: { coords: LonLat[]; info: HydroInfo } };

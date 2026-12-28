@@ -5,7 +5,7 @@ import { auth } from '../lib/firebase';
 import { deleteExpedition, listExpeditions, saveExpedition, type Expedition } from '../lib/expeditions';
 import { lengthKm, metricsFor } from '../lib/geo';
 import { downloadText, exportKml } from '../lib/kmlExport';
-import { useStore } from '../store';
+import { loadSession, persistSession, useStore } from '../store';
 import type { LonLat, RouteData } from '../types';
 
 interface SavedRoute {
@@ -25,9 +25,15 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const routing = useStore(s => s.routing);
   const radiusM = useStore(s => s.profile?.radiusM ?? 0);
   const [uid, setUid] = useState<string | null>(null);
-  const [name, setName] = useState<string | null>(null);
-  const [saved, setSaved] = useState<SavedRoute | null>(null);
-  const [library, setLibrary] = useState(true);
+  const [name, setName] = useState<string | null>(() => loadSession()?.name ?? null);
+  const [saved, setSaved] = useState<SavedRoute | null>(() => {
+    const st = useStore.getState();
+    const doc = loadSession()?.saved;
+    return doc && st.route
+      ? { ...doc, route: st.route, putIn: st.putIn, takeOut: st.takeOut, radiusM: st.profile?.radiusM ?? 0 }
+      : null;
+  });
+  const [library, setLibrary] = useState(() => !loadSession());
   const [busy, setBusy] = useState<'saving' | 'reading' | 'deleting' | null>(null);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState('');
@@ -43,7 +49,16 @@ export default function RouteManager({ children }: { children: ReactNode }) {
 
   useEffect(() => auth ? onAuthStateChanged(auth, user => {
     setUid(user && !user.isAnonymous ? user.uid : null);
+    // Restore the elevation profile once sign-in is ready for a session restored without one.
+    const st = useStore.getState();
+    if (user && !user.isAnonymous && st.route && !st.profile && !st.profileLoading) {
+      void st.fetchProfile();
+    }
   }) : undefined, []);
+
+  useEffect(() => {
+    persistSession({ name, saved: saved ? { id: saved.id, ownerId: saved.ownerId, name: saved.name } : null });
+  }, [name, saved]);
 
   useEffect(() => {
     if (!dirty) return;

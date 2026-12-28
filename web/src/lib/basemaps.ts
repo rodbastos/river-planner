@@ -11,10 +11,8 @@ import type { StyleSpecification } from 'maplibre-gl';
 export interface BasemapProvider {
   id: string;
   label: string;
-  /** Whether the provider supports toggling a separate labels layer. */
-  hasLabels?: boolean;
   /** MapLibre style with only the basemap (no analysis layers). */
-  style: (opts: { labels: boolean }) => StyleSpecification;
+  style: () => StyleSpecification;
 }
 
 const ARCGIS_KEY = import.meta.env.VITE_ARCGIS_API_KEY ?? '';
@@ -38,7 +36,7 @@ export async function esriCaptureDate(lng: number, lat: number, zoom: number, si
   return new Date(timestamp).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
 }
 
-function esriStyle(labels: boolean): StyleSpecification {
+function esriStyle(): StyleSpecification {
   const layers: StyleSpecification['layers'] = [
     {
       id: 'rp-base-imagery',
@@ -58,49 +56,33 @@ function esriStyle(labels: boolean): StyleSpecification {
         'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community',
     },
   };
-  if (labels) {
-    sources['rp-esri-labels'] = {
-      type: 'raster',
-      tiles: [
-        `https://ibasemaps-api.arcgis.com/arcgis/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}?token=${ARCGIS_KEY}`,
-      ],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: 'Esri',
-    };
-    layers.push({
-      id: 'rp-base-labels',
-      type: 'raster',
-      source: 'rp-esri-labels',
-    });
-  }
   return { version: 8, sources, layers, glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf' };
 }
 
 const esriProvider: BasemapProvider = {
   id: 'esri',
   label: 'Esri World Imagery',
-  hasLabels: true,
-  style: (opts) => esriStyle(opts.labels),
+  style: esriStyle,
 };
 
-function osmStyle(): StyleSpecification {
+function rasterStyle(id: string, url: string, maxzoom: number, attribution: string): StyleSpecification {
+  const source = `rp-${id}-tiles`;
   return {
     version: 8,
     sources: {
-      'rp-osm-tiles': {
+      [source]: {
         type: 'raster',
-        tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+        tiles: [url],
         tileSize: 256,
-        maxzoom: 19,
-        attribution: '© OpenStreetMap contributors',
+        maxzoom,
+        attribution,
       },
     },
     layers: [
       {
-        id: 'rp-base-osm',
+        id: `rp-base-${id}`,
         type: 'raster',
-        source: 'rp-osm-tiles',
+        source,
       },
     ],
     glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
@@ -110,10 +92,21 @@ function osmStyle(): StyleSpecification {
 const osmProvider: BasemapProvider = {
   id: 'osm',
   label: 'OpenStreetMap',
-  style: () => osmStyle(),
+  style: () => rasterStyle('osm', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', 19, '© OpenStreetMap contributors'),
 };
 
-const providers: Record<string, BasemapProvider> = { esri: esriProvider, osm: osmProvider };
+const topoProvider: BasemapProvider = {
+  id: 'opentopo',
+  label: 'OpenTopoMap',
+  style: () => rasterStyle(
+    'opentopo', 'https://a.tile.opentopomap.org/{z}/{x}/{y}.png', 17,
+    'Dados: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, SRTM | ' +
+    'Estilo: © <a href="https://opentopomap.org/">OpenTopoMap</a> ' +
+    '(<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA</a>)',
+  ),
+};
+
+const providers: Record<string, BasemapProvider> = { esri: esriProvider, osm: osmProvider, opentopo: topoProvider };
 
 export function getProvider(id?: string): BasemapProvider {
   const key = id ?? import.meta.env.VITE_DEFAULT_MAP_PROVIDER ?? 'esri';

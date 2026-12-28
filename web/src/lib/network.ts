@@ -186,23 +186,29 @@ export async function trace([start, end]: Choice) {
 }
 
 let generation = 0;
-export async function view({ bounds: [w, s, e, n], zoom }: View): Promise<Overlay> {
+export async function view({ bounds: [w, s, e, n], zoom, labelsOnly }: View): Promise<Overlay> {
   const id = ++generation;
   const step = zoom >= 11 ? 0.5 : zoom >= 8 ? 2 : 10;
-  const result: Overlay = [[], [], []];
+  const result: Overlay = { named: [], unnamed: [[], [], []] };
   const seen = new Set<number>();
   for (let x = Math.floor(Math.max(-82, w) / step); x <= Math.floor(Math.min(-34, e) / step); x++) {
     for (let y = Math.floor(Math.max(-54, s) / step); y <= Math.floor(Math.min(13, n) / step); y++) {
       if (id !== generation) return result;
       const data = await tile(`${step}_${x}_${y}`);
-      for (const code of data.offsets.keys()) {
+      for (const [code, offset] of data.offsets) {
+        // Skip decoding unnamed geometries when only labels are visible.
+        if (labelsOnly && !data.data.getUint16(offset + 16, true)) continue;
         if (seen.has(code)) continue;
         seen.add(code);
-        const { line, area } = data.reach(code);
+        const { line, area, name } = data.reach(code);
         if (line.some(([a,b], i) => {
           const [c,d] = line[i-1] ?? line[i];
           return Math.max(a,c) >= w && Math.min(a,c) <= e && Math.max(b,d) >= s && Math.min(b,d) <= n;
-        })) result[area >= 25000 ? 2 : area >= 250 ? 1 : 0].push(line);
+        })) {
+          const rank = area >= 25000 ? 2 : area >= 250 ? 1 : 0;
+          if (name === 'Sem nome') result.unnamed[rank].push(line);
+          else result.named.push({ name, line, rank });
+        }
       }
     }
   }

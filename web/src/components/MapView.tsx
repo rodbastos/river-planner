@@ -3,7 +3,7 @@ import { Crosshair, Layers, LocateFixed, X, ChevronDown, Type, Waves, ChartNoAxe
 import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
-import { SLOPE_WINDOWS, useStore } from '../store';
+import { loadView, saveView, SLOPE_WINDOWS, useStore } from '../store';
 import { esriCaptureDate, getProvider, listProviders } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
@@ -33,11 +33,15 @@ function frame(map: maplibregl.Map) {
   });
 }
 
-function addAnalysisLayers(map: maplibregl.Map) {
+function riverColor(providerId: string) {
+  return providerId === 'esri' ? '#8ee6ff' : '#0065ad';
+}
+
+function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   if (map.getSource('route')) return;
   map.addSource('hydro', { type: 'geojson', data: EMPTY, attribution: 'Hidrografia: ANA · BHO6' });
   map.addLayer({ id: 'hydro', type: 'line', source: 'hydro',
-    paint: { 'line-color': '#8ee6ff', 'line-opacity': 0.75,
+    paint: { 'line-color': riverColor(providerId), 'line-opacity': 0.85,
       'line-width': ['match', ['get', 'rank'], 2, 2.5, 1, 1.6, 0.9] } });
   map.addSource('candidate', { type: 'geojson', data: EMPTY });
   map.addSource('snap', { type: 'geojson', data: EMPTY });
@@ -64,6 +68,13 @@ function addAnalysisLayers(map: maplibregl.Map) {
     paint: { 'line-color': '#facc15', 'line-width': 7, 'line-opacity': 0.7 } });
   map.addLayer({ id: 'candidate', type: 'line', source: 'candidate',
     paint: { 'line-color': ['get', 'color'], 'line-width': 5 } });
+  map.addLayer({ id: 'hydro-labels', type: 'symbol', source: 'hydro',
+    filter: ['has', 'name'],
+    layout: { 'symbol-placement': 'line', 'symbol-spacing': 300,
+      'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'],
+      'text-size': ['match', ['get', 'rank'], 2, 15, 1, 13, 11],
+      'text-max-angle': 45, 'text-padding': 5 },
+    paint: { 'text-color': '#cbf5ff', 'text-halo-color': '#062d40', 'text-halo-width': 1.8 } });
   map.addLayer({ id: 'flow', type: 'symbol', source: 'candidate',
     layout: { 'symbol-placement': 'line', 'symbol-spacing': 65, 'text-field': '›',
       'text-keep-upright': false, 'text-size': 22, 'text-allow-overlap': true },
@@ -107,7 +118,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const providerId = useStore(s => s.providerId);
   const provider = getProvider(providerId);
   const basemaps = listProviders();
-  const styleKey = useRef(`${provider.id}:${Boolean(provider.hasLabels && showLabels)}`);
+  const styleKey = useRef(provider.id);
   const [layers, setLayers] = useState(false);
   const rivers = useStore(s => s.rivers);
   const [layerStatus, setLayerStatus] = useState('');
@@ -117,11 +128,14 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   // init map once
   useEffect(() => {
     if (!ref.current || mapRef.current) return;
+    const savedView = loadView();
     const map = new maplibregl.Map({
       container: ref.current,
-      style: provider.style({ labels: showLabels }),
-      center: home,
-      zoom,
+      style: provider.style(),
+      center: savedView?.center ?? home,
+      zoom: savedView?.zoom ?? zoom,
+      bearing: savedView?.bearing ?? 0,
+      pitch: savedView?.pitch ?? 0,
       locale: { 'NavigationControl.ZoomIn': 'Aproximar', 'NavigationControl.ZoomOut': 'Afastar', 'NavigationControl.ResetBearing': 'Orientar para o norte' },
       attributionControl: { compact: true },
     });
@@ -171,7 +185,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       applySlope();
     };
     map.on('style.load', () => {
-      addAnalysisLayers(map);
+      addAnalysisLayers(map, styleKey.current);
       applyData();
     });
     let keepView = false;
@@ -211,6 +225,10 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     };
     readout(map.getCenter());
     map.on('move', () => readout(map.getCenter().wrap()));
+    map.on('moveend', () => saveView({
+      center: map.getCenter().wrap().toArray() as LonLat,
+      zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(),
+    }));
     map.on('mouseout', () => useStore.getState().setHoverKm(null));
 
     // map → chart sync
@@ -233,9 +251,13 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     });
 
     mapRef.current = map;
+    let firstResize = true;
     const ro = new ResizeObserver(() => {
       map.resize();
-      if (!keepView && useStore.getState().route) frame(map);
+      // A restored camera wins over framing the restored route on the initial notify.
+      const skipFrame = firstResize && savedView != null;
+      firstResize = false;
+      if (!skipFrame && !keepView && useStore.getState().route) frame(map);
     });
     ro.observe(ref.current);
     return () => { ro.disconnect(); sub(); map.remove(); mapRef.current = null; };
@@ -275,23 +297,28 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     const map = mapRef.current;
     if (!map) return;
     const source = () => map.getSource('hydro') as maplibregl.GeoJSONSource | undefined;
-    if (!rivers) {
-      source()?.setData(EMPTY);
-      setLayerStatus('');
-      return;
-    }
     let serial = 0;
     const refresh = async () => {
       const id = ++serial;
+      if (map.getLayer('hydro')) map.setLayoutProperty('hydro', 'visibility', rivers ? 'visible' : 'none');
+      if (map.getLayer('hydro-labels')) map.setLayoutProperty('hydro-labels', 'visibility', showLabels ? 'visible' : 'none');
+      if (!rivers && !showLabels) {
+        source()?.setData(EMPTY);
+        setLayerStatus('');
+        return;
+      }
       const b = map.getBounds();
       setLayerStatus('Carregando rios…');
       try {
-        const groups = await hydro('view', {
-          bounds: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: map.getZoom(),
+        const { named, unnamed } = await hydro('view', {
+          bounds: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: map.getZoom(), labelsOnly: !rivers,
         });
         if (id !== serial) return;
-        source()?.setData(featureCollection(groups.flatMap((lines, rank) =>
-          lines.length ? [multiLineString(lines, { rank })] : [])));
+        // Separate features let MapLibre join adjacent reaches with the same label.
+        source()?.setData({ type: 'FeatureCollection', features: [
+          ...named.map(({ line, name, rank }) => lineString(line, { name, rank })),
+          ...unnamed.flatMap((lines, rank) => lines.length ? [multiLineString(lines, { rank })] : []),
+        ] });
         setLayerStatus('');
       } catch {
         if (id === serial) setLayerStatus('Rede BHO6 indisponível');
@@ -301,7 +328,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     map.on('style.load', refresh);
     if (source()) void refresh();
     return () => { serial++; map.off('moveend', refresh); map.off('style.load', refresh); };
-  }, [rivers]);
+  }, [rivers, showLabels]);
 
   useEffect(() => {
     const cancel = (e: KeyboardEvent) => {
@@ -313,16 +340,25 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     return () => window.removeEventListener('keydown', cancel);
   }, []);
 
-  // basemap or labels toggle → rebuild style keeping camera
+  // Swap only the background, keeping BHO6 data and labels in place.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const labels = Boolean(provider.hasLabels && showLabels);
-    const key = `${provider.id}:${labels}`;
-    if (styleKey.current === key) return;
-    styleKey.current = key;
-    map.setStyle(provider.style({ labels }), { diff: false });
-  }, [provider, showLabels]);
+    if (styleKey.current === provider.id) return;
+    const swap = () => {
+      const previous = getProvider(styleKey.current).style();
+      const next = provider.style();
+      for (const layer of previous.layers) map.removeLayer(layer.id);
+      for (const id of Object.keys(previous.sources)) map.removeSource(id);
+      for (const [id, source] of Object.entries(next.sources)) map.addSource(id, source);
+      for (const layer of next.layers) map.addLayer(layer, 'hydro');
+      map.setPaintProperty('hydro', 'line-color', riverColor(provider.id));
+      styleKey.current = provider.id;
+    };
+    if (map.getLayer('hydro')) swap();
+    else map.once('style.load', swap);
+    return () => { map.off('style.load', swap); };
+  }, [provider]);
 
   return <div className="map" data-picking={!!picking}>
     <div ref={ref} className="h-full w-full" />
@@ -340,10 +376,10 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
             {basemaps.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
           </select>
         </label>
-        {provider.hasLabels && <label className="layer-row"><Type />Rótulos do mapa
+        <label className="layer-row"><Type />Nomes dos rios · BHO6
           <input type="checkbox" role="switch" checked={showLabels}
             onChange={e => useStore.getState().setShowLabels(e.target.checked)} />
-        </label>}
+        </label>
         <label className="layer-row"><Waves />Rios · BHO6
           <input type="checkbox" role="switch" checked={rivers}
             onChange={e => useStore.setState({ rivers: e.target.checked })} />

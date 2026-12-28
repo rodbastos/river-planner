@@ -10,6 +10,8 @@ import { lateralSamples, lengthKm, PROFILE_RADII, resample, processElevations, s
 import type { ElevationProfile, LonLat, RouteData, TrackImport } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
+const VIEW_KEY = 'river-planner:view:v1';
+const SESSION_KEY = 'river-planner:session:v1';
 export const SLOPE_WINDOWS = [0.5, 1, 2, 5, 10, 20];
 
 function loadLayers() {
@@ -30,6 +32,79 @@ function loadLayers() {
   } catch {
     return defaults;
   }
+}
+
+export interface SavedView {
+  center: LonLat;
+  zoom: number;
+  bearing: number;
+  pitch: number;
+}
+
+export function loadView(): SavedView | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null');
+    if (Array.isArray(v?.c) && v.c.length === 2 && typeof v.z === 'number') {
+      return { center: [v.c[0], v.c[1]], zoom: v.z, bearing: v.b ?? 0, pitch: v.p ?? 0 };
+    }
+  } catch { /* blocked storage */ }
+  return null;
+}
+
+export function saveView(view: SavedView) {
+  try {
+    localStorage.setItem(VIEW_KEY,
+      JSON.stringify({ c: view.center, z: view.zoom, b: view.bearing, p: view.pitch }));
+  } catch { /* Keep the map usable when browser storage is blocked or full. */ }
+}
+
+export interface SessionDoc {
+  route: RouteData;
+  otherLines: Feature<LineString>[];
+  putIn: LonLat | null;
+  takeOut: LonLat | null;
+  profile: ElevationProfile | null;
+  comparison: RouteData | null;
+  name: string;
+  saved: { id: string; ownerId: string; name: string } | null;
+}
+
+function readSession(): SessionDoc | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null');
+    if (s?.route?.line?.geometry?.type !== 'LineString') return null;
+    return {
+      route: s.route,
+      otherLines: Array.isArray(s.otherLines) ? s.otherLines : [],
+      putIn: s.putIn ?? null,
+      takeOut: s.takeOut ?? null,
+      profile: s.profile ?? null,
+      comparison: s.comparison ?? null,
+      name: typeof s.name === 'string' ? s.name : s.route.name ?? '',
+      saved: s.saved?.id && s.saved?.ownerId
+        ? { id: s.saved.id, ownerId: s.saved.ownerId, name: s.saved.name ?? '' }
+        : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+let cachedSession: SessionDoc | null | undefined;
+// Parsed once so the restored `saved` entry can reference the same objects as the store.
+export function loadSession(): SessionDoc | null {
+  return cachedSession ??= readSession();
+}
+
+export function persistSession(patch: { [K in keyof SessionDoc]?: SessionDoc[K] | null }) {
+  try {
+    const next = { ...JSON.parse(localStorage.getItem(SESSION_KEY) ?? '{}'), ...patch };
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(next));
+    } catch {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ ...next, profile: null }));
+    }
+  } catch { /* Keep the app usable when browser storage is blocked or full. */ }
 }
 
 interface AppState extends ReturnType<typeof loadLayers> {
@@ -83,10 +158,11 @@ const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: 
 let request = 0;
 // Keep alternate profiles in memory only so saved routes don't grow with every comparison.
 const minimaCache = new WeakMap<ElevationProfile['raw'], Map<number, ElevationProfile['raw']>>();
+const bootSession = loadSession();
 
 export const useStore = create<AppState>((set, get) => ({
   ...idle,
-  comparison: null,
+  comparison: bootSession?.comparison ?? null,
   editing: false,
   applyEdit: (line) => {
     const { route, editing } = get();
@@ -95,11 +171,11 @@ export const useStore = create<AppState>((set, get) => ({
       profile: null, selection: null, hoverKm: null, profileError: null, chartOpen: true });
     void get().fetchProfile();
   },
-  route: null,
-  otherLines: [],
-  putIn: null,
-  takeOut: null,
-  profile: null,
+  route: bootSession?.route ?? null,
+  otherLines: bootSession?.otherLines ?? [],
+  putIn: bootSession?.putIn ?? null,
+  takeOut: bootSession?.takeOut ?? null,
+  profile: bootSession?.profile ?? null,
   profileLoading: false,
   requestedRadiusM: 0,
   profileError: null,
@@ -267,4 +343,17 @@ useStore.subscribe((state, prev) => {
   } catch {
     // Keep the controls usable when browser storage is blocked or full.
   }
+});
+
+useStore.subscribe((state, prev) => {
+  const keys = ['route', 'otherLines', 'comparison', 'putIn', 'takeOut', 'profile'] as const;
+  if (keys.every(k => state[k] === prev[k])) return;
+  persistSession({
+    route: state.route,
+    otherLines: state.otherLines,
+    comparison: state.comparison,
+    putIn: state.putIn,
+    takeOut: state.takeOut,
+    profile: state.profile,
+  });
 });
