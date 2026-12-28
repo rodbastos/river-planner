@@ -15,5 +15,9 @@ service cloud.firestore {
     match /telemetry_cache/{doc=**} {
       allow read: if signedIn();
     }
+    // Contador compartilhado de chamadas às APIs Google (campos por mês).
+    match /api_usage/{id} {
+      allow read, write: if signedIn();
+    }
   }
 }

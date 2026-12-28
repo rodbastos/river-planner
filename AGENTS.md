@@ -122,7 +122,12 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   marcador comum na coordenada da foto (nota=título, obs=data/autor/licença/URL). O X em cada card
   oculta a foto (`hiddenImages` na store, persistido em `river-planner:hidden-images:v1`).
   As posições das fotos vão para o source `photos` no mapa (popup com thumbnail). Fechar o
-  painel sai do modo, como na telemetria.
+  painel sai do modo, como na telemetria. **Contador de custo Google**: doc
+  `api_usage/gmaps` no Firestore com um campo por mês (`mYYYY_M`), incrementado atomicamente
+  (`countGmaps`: 1 por `searchNearby` + 1 por foto buscada — proxy dos media calls — + 1 por
+  lightbox aberto; aproximação, load em `<img>` não é observável). `GMAPS_MONTHLY_LIMIT = 1000`
+  em `store.ts`: ao atingir, `fetchImages` para de chamar o Places (só Commons) e a toolbar
+  mostra "Google pausado N/1000".
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
 - **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
   'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique

@@ -67,6 +67,8 @@ export async function searchCommonsImages(center: LonLat, radiusM: number, limit
     const ii = p.imageinfo?.[0];
     const c = p.coordinates?.[0];
     if (!ii?.mime?.startsWith('image/') || !c) return [];
+    // "File:ISS042-E-…" = fotos da Estação Espacial, não do lugar.
+    if (/^File:ISS\d{2}/i.test(p.title)) return [];
     return [{
       id: `commons:${p.pageid}`,
       source: 'commons' as const,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ExternalLink, LocateFixed, MapPinPlus, RefreshCw, X } from 'lucide-react';
-import { useStore } from '../store';
+import { useStore, GMAPS_MONTHLY_LIMIT } from '../store';
+import { gmapsEnabled } from '../lib/gmaps';
 import { thumbAt } from '../lib/commons';
 import { WAYPOINT_DEFAULT_COLOR, type GeoPhoto } from '../types';
 
@@ -20,6 +21,7 @@ export default function ImagesPanel() {
   const error = useStore(s => s.imagesError);
   const radius = useStore(s => s.imageRadius);
   const filter = useStore(s => s.imageWaypointId);
+  const usage = useStore(s => s.gmapsUsage);
   const [sel, setSel] = useState<GeoPhoto | null>(null);
   const st = useStore.getState;
 
@@ -55,8 +57,10 @@ export default function ImagesPanel() {
       </select>
       <button className="icon" title="Buscar novamente" disabled={loading}
         onClick={() => st().fetchImages(true)}><RefreshCw /></button>
-      <span>{loading ? 'Buscando no Wikimedia Commons…'
-        : error ?? (images ? `${photos.length} ${photos.length === 1 ? 'foto' : 'fotos'} · Wikimedia Commons` : '')}</span>
+      <span>{loading ? 'Buscando fotos…'
+        : error ?? (images ? `${photos.length} ${photos.length === 1 ? 'foto' : 'fotos'} · Commons ${photos.filter(p => p.source === 'commons').length} · Google ${photos.filter(p => p.source === 'places').length}` : '')
+        }{gmapsEnabled && usage != null &&
+          ` · Google ${usage >= GMAPS_MONTHLY_LIMIT ? 'pausado ' : ''}${usage}/${GMAPS_MONTHLY_LIMIT}`}</span>
       <button className="icon ml-auto" title="Recolher"
         onClick={() => st().setChartOpen(false)}><ChevronDown /></button>
     </div>
@@ -66,7 +70,7 @@ export default function ImagesPanel() {
           const m = p.wpid ? markers.get(p.wpid) : undefined;
           return <div key={p.id} className="img-card">
             <button className="img-open" title={`${p.name} · ${m?.label ?? ''}`}
-              onClick={() => setSel(p)}>
+              onClick={() => { setSel(p); if (p.source === 'places') st().countGmaps(1); }}>
               <img src={p.thumb} alt={p.name} loading="lazy" />
               <span>{p.name}</span>
               {p.date && <em className="img-date">{fmtDate(p.date)}</em>}
