@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ExternalLink, LocateFixed, MapPinPlus, RefreshCw, X } from 'lucide-react';
-import { useStore, GMAPS_MONTHLY_LIMIT } from '../store';
+import { useStore, GMAPS_SEARCH_LIMIT, GMAPS_MEDIA_LIMIT } from '../store';
 import { gmapsEnabled } from '../lib/gmaps';
 import { thumbAt } from '../lib/commons';
 import { WAYPOINT_DEFAULT_COLOR, type GeoPhoto } from '../types';
@@ -60,7 +60,7 @@ export default function ImagesPanel() {
       <span>{loading ? 'Buscando fotos…'
         : error ?? (images ? `${photos.length} ${photos.length === 1 ? 'foto' : 'fotos'} · Commons ${photos.filter(p => p.source === 'commons').length} · Google ${photos.filter(p => p.source === 'places').length}` : '')
         }{gmapsEnabled && usage != null &&
-          ` · Google ${usage >= GMAPS_MONTHLY_LIMIT ? 'pausado ' : ''}${usage}/${GMAPS_MONTHLY_LIMIT}`}</span>
+          ` · Google ${usage.search >= GMAPS_SEARCH_LIMIT || usage.media >= GMAPS_MEDIA_LIMIT ? 'pausado ' : ''}${usage.search}/${GMAPS_SEARCH_LIMIT} buscas · ${usage.media}/${GMAPS_MEDIA_LIMIT} fotos`}</span>
       <button className="icon ml-auto" title="Recolher"
         onClick={() => st().setChartOpen(false)}><ChevronDown /></button>
     </div>
@@ -70,7 +70,7 @@ export default function ImagesPanel() {
           const m = p.wpid ? markers.get(p.wpid) : undefined;
           return <div key={p.id} className="img-card">
             <button className="img-open" title={`${p.name} · ${m?.label ?? ''}`}
-              onClick={() => { setSel(p); if (p.source === 'places') st().countGmaps(1); }}>
+              onClick={() => { setSel(p); if (p.source === 'places') st().countGmaps({ media: 1 }); }}>
               <img src={p.thumb} alt={p.name} loading="lazy" />
               <span>{p.name}</span>
               {p.date && <em className="img-date">{fmtDate(p.date)}</em>}

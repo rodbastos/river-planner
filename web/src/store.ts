@@ -21,14 +21,16 @@ const VIEW_KEY = 'river-planner:view:v1';
 const SESSION_KEY = 'river-planner:session:v1';
 const HIDDEN_KEY = 'river-planner:hidden-images:v1';
 export const SLOPE_WINDOWS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
-// Limite mensal de chamadas Google (searchNearby + media) — trava a busca,
-// não o que já foi carregado/cacheado.
-export const GMAPS_MONTHLY_LIMIT = 1000;
+// Free tiers mensais por SKU: Nearby Search Pro = 5.000, Place Photos (media) = 1.000.
+// Atingir qualquer um pausa o Places — trava a busca, não o que já foi carregado.
+export const GMAPS_SEARCH_LIMIT = 5000;
+export const GMAPS_MEDIA_LIMIT = 1000;
 // Places busca num raio fixo e pequeno — o seletor do painel vale só pro Commons.
 const GMAPS_RADIUS_M = 250;
-const usageMonthKey = () => {
+const usageMonthKeys = () => {
   const d = new Date();
-  return `m${d.getFullYear()}_${d.getMonth() + 1}`;
+  const m = `${d.getFullYear()}_${d.getMonth() + 1}`;
+  return { search: `s${m}`, media: `m${m}` };
 };
 
 const ELEVATION_SOURCE_IDS: ElevationSource[] = ['COPERNICUS_GLO30', 'ALOS_AW3D30'];
@@ -192,7 +194,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   /** Fotos ocultadas pelo usuário (ids), persistidas em localStorage. */
   hiddenImages: Set<string>;
   /** Chamadas Google no mês (Firestore api_usage/gmaps); null = não carregado. */
-  gmapsUsage: number | null;
+  gmapsUsage: { search: number; media: number } | null;
   sidebarOpen: boolean;
   picking: 'putIn' | 'takeOut' | 'waypoint' | null;
   mapTarget: { point: LonLat; seq: number } | null;
@@ -228,7 +230,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setImageRadius: (m: number) => void;
   setImageWaypoint: (id: string | null) => void;
   loadGmapsUsage: () => Promise<void>;
-  countGmaps: (n: number) => void;
+  countGmaps: (u: { search?: number; media?: number }) => void;
   setSidebarOpen: (v: boolean) => void;
   setRoute: (r: RouteData | null) => void;
   setPutIn: (v: LonLat | null) => void;
@@ -474,15 +476,21 @@ export const useStore = create<AppState>((set, get) => ({
     if (!db) return;
     try {
       const snap = await getDoc(doc(db, 'api_usage', 'gmaps'));
-      set({ gmapsUsage: snap.exists() ? snap.data()[usageMonthKey()] ?? 0 : 0 });
+      const k = usageMonthKeys();
+      const d = snap.exists() ? snap.data() : {};
+      set({ gmapsUsage: { search: d[k.search] ?? 0, media: d[k.media] ?? 0 } });
     } catch { /* Sem acesso (regras/offline) — não bloqueia. */ }
   },
-  countGmaps: (n) => {
-    if (n <= 0) return;
-    set({ gmapsUsage: (get().gmapsUsage ?? 0) + n });
+  countGmaps: ({ search = 0, media = 0 }) => {
+    if (search <= 0 && media <= 0) return;
+    const u = get().gmapsUsage ?? { search: 0, media: 0 };
+    set({ gmapsUsage: { search: u.search + search, media: u.media + media } });
     if (!db) return;
-    void setDoc(doc(db, 'api_usage', 'gmaps'),
-      { [usageMonthKey()]: increment(n) }, { merge: true }).catch(() => {});
+    const k = usageMonthKeys();
+    void setDoc(doc(db, 'api_usage', 'gmaps'), {
+      ...(search > 0 && { [k.search]: increment(search) }),
+      ...(media > 0 && { [k.media]: increment(media) }),
+    }, { merge: true }).catch(() => {});
   },
   fetchImages: async (force = false) => {
     const { waypoints, putIn, takeOut, imageRadius } = get();
@@ -500,8 +508,9 @@ export const useStore = create<AppState>((set, get) => ({
     set({ imagesLoading: true, imagesError: null });
     if (gmapsEnabled && get().gmapsUsage == null) await get().loadGmapsUsage();
     if (id !== imagesReq) return;
-    const usage = get().gmapsUsage;
-    const gBlocked = gmapsEnabled && usage != null && usage >= GMAPS_MONTHLY_LIMIT;
+    const u = get().gmapsUsage;
+    const gBlocked = gmapsEnabled && u != null &&
+      (u.search >= GMAPS_SEARCH_LIMIT || u.media >= GMAPS_MEDIA_LIMIT);
     const gOk = gmapsEnabled && !gBlocked;
     let failed = 0, gDenied = false;
     const lists = await Promise.all(centers.map(async (c) => {
@@ -516,7 +525,7 @@ export const useStore = create<AppState>((set, get) => ({
               : Promise.resolve([] as GeoPhoto[]),
           ]);
           // 1 searchNearby + cada foto ≈ 1 media call no render.
-          if (gOk) get().countGmaps(1 + gPhotos.length);
+          if (gOk) get().countGmaps({ search: 1, media: gPhotos.length });
           photos = [...gPhotos, ...commons];
           commonsCache.set(key, photos);
         }
@@ -544,7 +553,7 @@ export const useStore = create<AppState>((set, get) => ({
           ? 'Não foi possível consultar o Wikimedia Commons.'
           : failed ? `Sem resposta para ${failed} ${failed === 1 ? 'ponto' : 'pontos'}.` : null,
         gDenied ? 'Google Places: verifique a chave (API ativada e billing).' : null,
-        gBlocked ? `Google Places pausado: limite de ${GMAPS_MONTHLY_LIMIT} chamadas/mês.` : null,
+        gBlocked ? 'Google Places pausado: limite mensal gratuito atingido.' : null,
       ].filter(Boolean).join(' ') || null });
   },
   flyTo: (point) => set({ mapTarget: { point, seq: (get().mapTarget?.seq ?? 0) + 1 } }),
