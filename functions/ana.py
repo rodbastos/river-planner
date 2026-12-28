@@ -359,6 +359,45 @@ def adopted_series(codes: list[str], rng: str) -> dict[str, list[dict]]:
     return {c: _station_series(c, days) for c in codes}
 
 
+def values_at(code: str, day: str) -> dict:
+    """Cota e vazão médias de um dia na série telemétrica adotada.
+
+    Cacheada em telemetry_cache/{code}/days/{YYYY-MM-DD} — dado histórico
+    não muda; resposta quente é uma leitura de doc. Se o dia não tem leitura,
+    usa o dia anterior mais próximo dentro de uma janela de 7 dias."""
+    try:
+        target = date.fromisoformat(day)
+    except ValueError:
+        return {"date": day, "cota": None, "vazao": None}
+    doc = None
+    try:
+        doc = _db().collection("telemetry_cache").document(code) \
+            .collection("days").document(day)
+        hit = doc.get().to_dict()
+        if hit is not None:
+            return hit
+    except Exception:
+        pass
+    by_day: dict[str, list[dict]] = {}
+    for r in _series_window([code], "DIAS_7", target):
+        p = _point(r)
+        if p:
+            by_day.setdefault(p["t"][:10], []).append(p)
+    sel = max((d for d in by_day if d <= day), default=None)
+    out = {"date": sel, "cota": None, "vazao": None}
+    if sel:
+        cota = [p["cota"] for p in by_day[sel] if p["cota"] is not None]
+        vazao = [p["vazao"] for p in by_day[sel] if p["vazao"] is not None]
+        out["cota"] = round(sum(cota) / len(cota), 1) if cota else None
+        out["vazao"] = round(sum(vazao) / len(vazao), 2) if vazao else None
+    try:
+        if doc is not None:
+            doc.set(out)
+    except Exception:
+        pass
+    return out
+
+
 def _station_inv(code: str) -> dict:
     """Registro do inventário cacheado de uma estação (varre os docs por UF)."""
     try:

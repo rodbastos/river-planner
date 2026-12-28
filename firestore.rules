@@ -11,5 +11,9 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.auth.uid == request.resource.data.ownerId;
     }
+    // Cache público de telemetria ANA — escrita só via Admin SDK (functions).
+    match /telemetry_cache/{doc=**} {
+      allow read: if signedIn();
+    }
   }
 }

@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import { httpsCallable } from 'firebase/functions';
+import { doc, getDoc } from 'firebase/firestore';
 import { lineString } from '@turf/helpers';
 import { hydro, type Choice, type Candidate, type Queries } from './lib/hydro';
 import type { Feature, LineString } from 'geojson';
-import { fns } from './lib/firebase';
+import { db, fns } from './lib/firebase';
 import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
@@ -174,6 +175,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setTelemetryRange: (r: string) => void;
   fetchTelemetry: () => Promise<void>;
   fetchStats: () => Promise<void>;
+  fetchTelemetryAt: (code: string, day: string) =>
+    Promise<{ date: string | null; cota: number | null; vazao: number | null } | null>;
   setSidebarOpen: (v: boolean) => void;
   setRoute: (r: RouteData | null) => void;
   setPutIn: (v: LonLat | null) => void;
@@ -321,6 +324,29 @@ export const useStore = create<AppState>((set, get) => ({
       set({ telemetryStats: res.data.stats, statsStatus: statusOf(res.data.stats) });
     } catch {
       if (get().stationCode === code) set({ statsStatus: 'error' });
+    }
+  },
+  fetchTelemetryAt: async (code, day) => {
+    // Cache-hit no Firestore é uma leitura direta do cliente — sem cold start
+    // de function. Só em miss chama a callable, que busca na ANA e grava o doc.
+    try {
+      if (db) {
+        const snap = await getDoc(doc(db, 'telemetry_cache', code, 'days', day));
+        if (snap.exists()) {
+          return snap.data() as { date: string | null; cota: number | null;
+            vazao: number | null };
+        }
+      }
+    } catch { /* cai para a callable */ }
+    if (!fns) return null;
+    try {
+      const call = httpsCallable<{ code: string; date: string },
+        { date: string | null; cota: number | null; vazao: number | null }>(
+        fns, 'telemetry_at', { timeout: 60_000 });
+      const res = await call({ code, date: day });
+      return res.data;
+    } catch {
+      return null;
     }
   },
   setPutIn: (v) => get().setPoints(v, get().takeOut),

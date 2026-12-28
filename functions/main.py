@@ -164,3 +164,23 @@ def telemetry_stats(req: https_fn.CallableRequest) -> dict:
             code=https_fn.FunctionsErrorCode.INTERNAL,
             message=f"Falha ao consultar a ANA: {e}",
         )
+
+
+@https_fn.on_call(timeout_sec=60, secrets=[ana.ANA_SENHA])
+def telemetry_at(req: https_fn.CallableRequest) -> dict:
+    _require_auth(req)
+    data = req.data or {}
+    code = data.get("code")
+    day = data.get("date")
+    if not isinstance(code, str) or not code.isdigit() or not isinstance(day, str):
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+            message="Expected {code: '<codigo>', date: 'yyyy-MM-dd'}.",
+        )
+    try:
+        return ana.values_at(code, day)
+    except Exception as e:
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INTERNAL,
+            message=f"Falha ao consultar a ANA: {e}",
+        )

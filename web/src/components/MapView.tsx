@@ -7,8 +7,10 @@ import { loadView, saveView, SLOPE_WINDOWS, useStore } from '../store';
 import { esriCaptureDate, getProvider, listProviders } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
-import type { LonLat } from '../types';
+import type { LonLat, TelemetryStation } from '../types';
 import type { Feature } from 'geojson';
+
+const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 
 const EMPTY = featureCollection([]);
 // Meandros do Juruá, próximo a Carauari (AM).
@@ -151,7 +153,9 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const rivers = useStore(s => s.rivers);
   const [layerStatus, setLayerStatus] = useState('');
   const coords = useRef<HTMLSpanElement>(null);
-  const [captureDate, setCaptureDate] = useState('');
+  const [captureDate, setCaptureDate] = useState<{ label: string;
+    hydro?: { cota: number | null; vazao: number | null } | null } | null>(null);
+  const [dateUnknown, setDateUnknown] = useState(false);
 
   // init map once
   useEffect(() => {
@@ -339,7 +343,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     const cancel = () => {
       window.clearTimeout(timer);
       request?.abort();
-      setCaptureDate('');
+      setCaptureDate(null);
+      setDateUnknown(false);
     };
     const refresh = () => {
       cancel();
@@ -348,7 +353,22 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         const { signal } = request;
         const { lng, lat } = map.getCenter().wrap();
         const date = await esriCaptureDate(lng, lat, map.getZoom(), signal).catch(() => null);
-        if (!signal.aborted) setCaptureDate(date ?? 'Data indisponível');
+        if (signal.aborted) return;
+        if (!date) { setCaptureDate(null); setDateUnknown(true); return; }
+        setDateUnknown(false);
+        // Vazão/cota do dia: estação selecionada ou a mais próxima do centro.
+        const st = useStore.getState();
+        let code = st.stationCode;
+        if (!code && st.telemetryStations?.length) {
+          let best: TelemetryStation | null = null, bd = Infinity;
+          for (const s of st.telemetryStations) {
+            const dd = (s.point[0] - lng) ** 2 + (s.point[1] - lat) ** 2;
+            if (dd < bd) { bd = dd; best = s; }
+          }
+          code = best?.code ?? null;
+        }
+        const hydro = code ? await st.fetchTelemetryAt(code, date.iso) : null;
+        if (!signal.aborted) setCaptureDate({ label: date.label, hydro });
       }, 350);
     };
     map.on('movestart', cancel);
@@ -463,9 +483,11 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     {!picking && notice && <button className="toast" onClick={() => useStore.getState().setSidebarOpen(true)}>
       {notice}<ChevronDown /></button>}
     <div className="floating coords"><Crosshair /><span ref={coords} /></div>
-    {provider.id === 'esri' && captureDate && <div className="imagery-date"
-      title="Data de captura informada pela Esri para o centro do mapa neste zoom">
-      Esri · Imagem no centro: {captureDate}
+    {provider.id === 'esri' && (captureDate || dateUnknown) && <div className="imagery-date"
+      title="Data de captura informada pela Esri para o centro do mapa neste zoom; cota/vazão médias do dia na estação ANA selecionada">
+      Esri · Imagem no centro: {captureDate?.label ?? 'Data indisponível'}
+      {captureDate?.hydro?.cota != null && ` · ${fmt(captureDate.hydro.cota)} cm`}
+      {captureDate?.hydro?.vazao != null && ` · ${fmt(captureDate.hydro.vazao)} m³/s`}
     </div>}
   </div>;
 }
@@ -478,7 +500,6 @@ function SlopeLegend() {
   const breaks = profile
     ? slopeBreaks(slopeStretches(profile, slopeWindowKm).map((s) => s.slope), slopeScale)
     : SLOPE_BREAKS;
-  const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
   const labels = breaks.map((b, i) =>
     i === 0 ? `≤ ${fmt(b)}` : `${fmt(breaks[i - 1])}–${fmt(b)}`).concat(`> ${fmt(breaks[3])}`);
   return <div className="slope-legend">

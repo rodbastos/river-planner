@@ -33,7 +33,9 @@ export async function esriCaptureDate(lng: number, lat: number, zoom: number, si
   const { features } = await response.json();
   const timestamp = features?.[0]?.attributes?.SRC_DATE2;
   if (typeof timestamp !== 'number' || timestamp <= 0) return null;
-  return new Date(timestamp).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+  const d = new Date(timestamp);
+  return { iso: d.toISOString().slice(0, 10),
+    label: d.toLocaleDateString('pt-BR', { timeZone: 'UTC' }) };
 }
 
 function esriStyle(): StyleSpecification {
