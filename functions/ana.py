@@ -16,7 +16,9 @@ import urllib.parse
 import urllib.request
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+
+from firebase_admin import firestore
 
 from firebase_functions import params
 
@@ -50,13 +52,24 @@ UF_BOUNDS = {
 
 RANGES = {"DIAS_2", "DIAS_7", "DIAS_14", "DIAS_21", "DIAS_30"}
 YEAR_RANGE = "MESES_12"
-YEAR_WINDOWS = 13  # 13 × DIAS_30 ≈ 390 dias → últimos ~12 meses
 MAX_STATION_DISTANCE_KM = 200.0
+INVENTORY_TTL_DAYS = 7
+# Campos do inventário que persistimos (o payload bruto da ANA tem ~2 MB/UF).
+INV_FIELDS = (
+    "codigoestacao", "Estacao_Nome", "Rio_Nome", "Tipo_Estacao",
+    "Tipo_Estacao_Telemetrica", "Operando", "Latitude", "Longitude",
+    "Municipio_Nome", "UF_Estacao", "Area_Drenagem",
+)
 MAX_STATIONS = 15
 
 _cached_token: str | None = None
 _token_exp = 0.0
 _inventory: dict[str, list[dict]] = {}
+
+
+def _db():
+    """Cliente Firestore (Admin SDK) — exige initialize_app() já feito."""
+    return firestore.client()
 
 
 def _request(path: str, query: dict[str, str] | None = None,
@@ -111,10 +124,30 @@ def _ufs_for_bbox(w: float, s: float, e: float, n: float) -> list[str]:
 
 
 def _inventory_uf(uf: str) -> list[dict]:
-    if uf not in _inventory:
-        data = _request("HidroInventarioEstacoes/v1", {"Unidade Federativa": uf})
-        _inventory[uf] = data.get("items") or []
-    return _inventory[uf]
+    """Inventário da UF: memória → Firestore (TTL 7d) → API ANA."""
+    if uf in _inventory:
+        return _inventory[uf]
+    doc = _db().collection("ana_inventory").document(uf)
+    try:
+        data = doc.get().to_dict() or {}
+        fetched = data.get("fetchedAt")
+        if fetched and (datetime.now() - datetime.fromisoformat(fetched)).days \
+                < INVENTORY_TTL_DAYS:
+            _inventory[uf] = data.get("items") or []
+            return _inventory[uf]
+    except Exception:
+        pass  # sem Firestore: segue direto para a API
+    items = _request("HidroInventarioEstacoes/v1", {"Unidade Federativa": uf}).get("items") or []
+    # Só telemétricas (as únicas que usamos) — sem isso UFs grandes passam de 1 MB.
+    slim = [{k: i.get(k) for k in INV_FIELDS if i.get(k) is not None}
+            for i in items if i.get("Tipo_Estacao_Telemetrica") == "1"]
+    _inventory[uf] = slim
+    try:
+        doc.set({"fetchedAt": datetime.now().isoformat(timespec="seconds"),
+                 "items": slim})
+    except Exception:
+        pass
+    return slim
 
 
 def _num(v) -> float | None:
@@ -177,15 +210,112 @@ def stations_for_route(coords: list[tuple[float, float]],
     return out[:limit]
 
 
-def _series_window(codes: list[str], rng: str, end: date | None = None) -> list[dict]:
-    query = {
+def _series_window(codes: list[str], rng: str, end: date) -> list[dict]:
+    return _request("HidroinfoanaSerieTelemetricaAdotada/v2", {
         "Codigos_Estacoes": ",".join(codes),
         "Tipo Filtro Data": "DATA_LEITURA",
+        "Data de Busca (yyyy-MM-dd)": end.isoformat(),
         "Range Intervalo de busca": rng,
+    }).get("items") or []
+
+
+def _point(item: dict) -> dict | None:
+    t = (item.get("Data_Hora_Medicao") or "").strip()
+    if not t:
+        return None
+    return {
+        "t": t[:16],
+        "cota": _num(item.get("Cota_Adotada")),
+        "vazao": _num(item.get("Vazao_Adotada")),
+        "chuva": _num(item.get("Chuva_Adotada")),
     }
-    if end:
-        query["Data de Busca (yyyy-MM-dd)"] = end.isoformat()
-    return _request("HidroinfoanaSerieTelemetricaAdotada/v2", query).get("items") or []
+
+
+def _anchors(a: date, b: date) -> list[date]:
+    """Âncoras (datas finais) de janelas de 30 dias cobrindo [a, b]."""
+    out = [b]
+    while out[-1] - timedelta(days=30) >= a:
+        out.append(out[-1] - timedelta(days=30))
+    return out
+
+
+def _cache_read(code: str) -> dict[str, dict]:
+    """t -> ponto, lido dos docs mensais da estação no Firestore."""
+    out: dict[str, dict] = {}
+    col = _db().collection("telemetry_cache").document(code).collection("months")
+    for doc in col.stream():
+        for p in doc.to_dict().get("points") or []:
+            out[p["t"]] = p
+    return out
+
+
+def _cache_write(code: str, merged: dict[str, dict], months: set[str]) -> None:
+    """Regrava os docs mensais alterados e o lastFetch da estação."""
+    db = _db()
+    root = db.collection("telemetry_cache").document(code)
+    batch = db.batch()
+    for month in months:
+        pts = sorted((p for p in merged.values() if p["t"].startswith(month)),
+                     key=lambda p: p["t"])
+        batch.set(root.collection("months").document(month), {"points": pts})
+    batch.set(root, {"lastFetch": datetime.now().isoformat(timespec="seconds")})
+    batch.commit()
+
+
+def _station_series(code: str, days: int) -> list[dict]:
+    """Série de uma estação servida do cache do Firestore + delta da API.
+
+    Só busca na ANA o que falta: meses anteriores ao cache (se o período pedido
+    começa antes) e o delta desde a última medição. Se o cache foi atualizado
+    há menos de 15 min (o intervalo de medição), a API nem é chamada.
+    """
+    today = date.today()
+    start = today - timedelta(days=days)
+
+    meta = (_db().collection("telemetry_cache").document(code)
+            .get().to_dict() or {})
+    last_fetch = meta.get("lastFetch")
+    fresh = bool(last_fetch) and (datetime.now() - datetime.fromisoformat(
+        last_fetch)).total_seconds() < 15 * 60
+
+    cached = _cache_read(code)
+    ts = sorted(cached)
+
+    anchors: set[date] = set()
+    if not ts:
+        anchors.update(_anchors(start, today))
+    else:
+        if ts[0][:10] > start.isoformat():
+            anchors.update(_anchors(start, date.fromisoformat(ts[0][:10])))
+        if not fresh:
+            anchors.update(_anchors(date.fromisoformat(ts[-1][:10]), today))
+
+    merged = dict(cached)
+    if anchors:
+        def fetch(end: date) -> list[dict]:
+            try:
+                return _series_window([code], "DIAS_30", end)
+            except Exception:
+                # Janela que falha vira lacuna na série, não erro total.
+                return []
+
+        touched: set[str] = set()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for items in pool.map(fetch, sorted(anchors, reverse=True)):
+                for item in items:
+                    p = _point(item)
+                    if p and p["t"] >= start.isoformat():
+                        merged[p["t"]] = p
+                        touched.add(p["t"][:7])
+        if not merged:
+            raise ValueError("A estação não retornou dados no período.")
+        if touched:
+            try:
+                _cache_write(code, merged, touched)
+            except Exception:
+                pass  # cache indisponível não deve derrubar a resposta
+
+    return [merged[t] for t in sorted(merged) if t >= start.isoformat()]
 
 
 def adopted_series(codes: list[str], rng: str) -> dict[str, list[dict]]:
@@ -193,36 +323,9 @@ def adopted_series(codes: list[str], rng: str) -> dict[str, list[dict]]:
     if not codes or len(codes) > 10:
         raise ValueError("Informe entre 1 e 10 estações.")
     if rng == YEAR_RANGE:
-        ends = [date.today() - timedelta(days=30 * i) for i in range(YEAR_WINDOWS)]
-
-        def fetch(end: date) -> list[dict]:
-            # Janela que falha após os retries vira lacuna na série, não erro total.
-            try:
-                return _series_window(codes, "DIAS_30", end)
-            except Exception:
-                return []
-
-        items: list[dict] = []
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            for part in pool.map(fetch, ends):
-                items.extend(part)
-        cutoff = (date.today() - timedelta(days=365)).isoformat()
-        items = [i for i in items if (i.get("Data_Hora_Medicao") or "") >= cutoff]
+        days = 365
     elif rng in RANGES:
-        items = _series_window(codes, rng)
+        days = int(rng.split("_")[1])
     else:
         raise ValueError(f"Range inválido: {rng}")
-
-    by_t: dict[str, dict[str, dict]] = {c: {} for c in codes}
-    for item in items:
-        code = str(item.get("codigoestacao") or "")
-        t = (item.get("Data_Hora_Medicao") or "").strip()
-        if code not in by_t or not t:
-            continue
-        by_t[code][t[:16]] = {
-            "t": t[:16],
-            "cota": _num(item.get("Cota_Adotada")),
-            "vazao": _num(item.get("Vazao_Adotada")),
-            "chuva": _num(item.get("Chuva_Adotada")),
-        }
-    return {c: sorted(d.values(), key=lambda p: p["t"]) for c, d in by_t.items()}
+    return {c: _station_series(c, days) for c in codes}

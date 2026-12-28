@@ -72,18 +72,23 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   TopBar e do `chart-tools`), ocupa o lugar do módulo de declividade. Callables
   `telemetry_stations` (coords da rota → estações telemétricas ordenadas por distância; o
   inventário `HidroInventarioEstacoes` exige filtro de UF — `functions/ana.py` escolhe as UFs
-  pela bbox da rota e cacheia por UF em memória) e `telemetry_series` (`SerieTelemetricaAdotada/v2`,
+  pela bbox da rota) e `telemetry_series` (`SerieTelemetricaAdotada/v2`,
   cota cm / vazão m³/s / chuva mm acumulada no intervalo → convertida a mm/h no gráfico;
-  intervalos DIAS_7–30 e `MESES_12` = 13 janelas de 30 dias ancoradas em `Data de Busca
+  intervalos DIAS_7–30 e `MESES_12` = janelas de 30 dias ancoradas em `Data de Busca
   (yyyy-MM-dd)` — o nome literal do parâmetro inclui o sufixo — em threads paralelas com retry
-  de 5xx; janela que falha vira lacuna). Credenciais: `ANA_ID` via `os.environ` com fallback
-  no código (StringParam com default não resolve em deploy não-interativo) e `ANA_SENHA`
-  SecretParam. Token OAUth de 60 min cacheado com refresh em 401. Só a estação selecionada
-  aparece no mapa (source `telemetry`, `tolerance: 0`): marcador rosa com halo, nome sempre
-  visível e linha tracejada ao ponto mais próximo da rota com a distância. A série plota em
-  grid único: cota (eixo esq), vazão (eixo dir) e chuva mm/h em barras invertidas no topo
-  (3º eixo); arraste no gráfico dá zoom no período (dataZoomSelect + `inside` na roda) e um
-  botão restaura o período inteiro. Períodos: 7/14/30 dias e 12 meses (padrão).
+  de 5xx; janela que falha vira lacuna). **Cache no Firestore, compartilhado entre usuários/rotas**:
+  `ana_inventory/{uf}` (só estações telemétricas, campos reduzidos, TTL 7 dias — inventário
+  frio ~17s/UF → ~0,1s) e `telemetry_cache/{code}/months/{YYYY-MM}` (um doc por mês; busca só
+  o delta desde a última medição cacheada — ano inteiro vira 1 chamada à ANA — e pula a API se
+  `lastFetch` <15 min, o intervalo de medição; meses só são regravados quando alterados).
+  Credenciais: `ANA_ID` via `os.environ` com fallback no código (StringParam com default não
+  resolve em deploy não-interativo) e `ANA_SENHA` SecretParam. Token OAUth de 60 min cacheado
+  com refresh em 401. Só a estação selecionada aparece no mapa (source `telemetry`,
+  `tolerance: 0`): marcador rosa com halo, nome sempre visível e linha tracejada ao ponto mais
+  próximo da rota com a distância. A série plota em grid único: cota (eixo esq), vazão (eixo
+  dir) e chuva mm/h em barras invertidas no topo (3º eixo); arraste no gráfico dá zoom no
+  período (dataZoomSelect + `inside` na roda) e um botão restaura o período inteiro.
+  Períodos: 7/14/30 dias e 12 meses (padrão).
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
 - **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
   'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique
