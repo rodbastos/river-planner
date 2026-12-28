@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts';
 import { ChevronDown, Info, X, ZoomOut } from 'lucide-react';
 import { SLOPE_WINDOWS, useStore } from '../store';
-import { slopeQuality, slopeWindows } from '../lib/geo';
+import { elevAtKm, slopeQuality, slopeWindows } from '../lib/geo';
 
 const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 const TELEMETRY_RANGES = [
@@ -287,19 +287,29 @@ export default function ChartPanel() {
         },
         axisPointer: { snap: true },
         tooltip: { trigger: 'axis', confine: true, backgroundColor: '#132632', textStyle: { color: '#fff' },
-          ...(slope && { formatter: (params: any) => {
+          formatter: (params: any) => {
             const i = params[0]?.dataIndex;
-            if (!slope[i]) return '';
-            const { a, b, slope: value, drop } = slope[i];
+            if (i == null || distKm[i] == null || (slope && !slope[i])) return '';
+            const head = slope
+              ? `<b>Km ${fmt(distKm[i])} · ${fmt(slope[i].slope)} m/km</b>`
+              : `<b>Km ${fmt(distKm[i])} · ${fmt(smooth[i])} m</b>`;
+            // Com trecho selecionado o corpo o descreve, não a janela móvel.
+            const sel = st().selection;
+            if (!sel && !slope) return head;
+            const a = sel ? Math.min(...sel) : slope![i].a;
+            const b = sel ? Math.max(...sel) : slope![i].b;
+            const drop = sel ? elevAtKm(profile, a) - elevAtKm(profile, b) : slope![i].drop;
             const { count, missing, deviation } = slopeQuality(profile, a, b);
             const warning = missing || count < 3 ? 'Poucas amostras ou lacunas no DEM'
               : deviation != null && deviation > Math.max(0.01, Math.abs(drop))
                 ? `Desvio mediano (${fmt(deviation)} m) maior que o desnível` : '';
-            return `<b>Km ${fmt(distKm[i])} · ${fmt(value)} m/km</b><br/>` +
-              `Janela: km ${fmt(a)} a ${fmt(b)}<br/>` +
+            return head + '<br/>' +
+              `${sel ? 'Trecho' : 'Janela'}: km ${fmt(a)} a ${fmt(b)}<br/>` +
               `${drop < 0 ? 'Subida' : 'Descida'}: ${fmt(Math.abs(drop))} m em ${fmt(b - a)} km` +
+              (sel && b > a ? ` (média ${fmt(drop / (b - a))} m/km)` : '') +
               (warning ? `<br/><span style="color:#ffbf71">${warning}</span>` : '');
-          }, extraCssText: 'max-width: 90%; white-space: normal; font-size: 12px;' }),
+          },
+          extraCssText: 'max-width: 90%; white-space: normal; font-size: 12px;',
           valueFormatter: (v: number | number[]) => {
             const n = Array.isArray(v) ? v[v.length - 1] : v;
             return n == null ? 'Sem dado' : n.toLocaleString('pt-BR',

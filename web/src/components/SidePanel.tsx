@@ -83,7 +83,7 @@ export default function SidePanel() {
               'Perda de elevação': fmt(low == null ? null : metrics.startElevM! - low, 1, ' m'),
               'Ganho de elevação': fmt(low == null ? null : metrics.endElevM! - low, 1, ' m'),
             }),
-            'Declividade média': fmt(metrics.avgSlopeMKm, 3, ' m/km'),
+            'Declividade média': fmt(metrics.avgSlopeMKm, 2, ' m/km'),
             'Altitude inicial': fmt(metrics.startElevM, 1, ' m'),
             'Altitude final': fmt(metrics.endElevM, 1, ' m'),
             'Linha reta': fmt(metrics.straightKm, 1, ' km'),
@@ -132,7 +132,7 @@ export default function SidePanel() {
               const field = e.currentTarget.elements.namedItem('coord') as HTMLInputElement;
               const c = parseCoordinates(field.value);
               if (!c || Math.abs(c[1]) > 90 || Math.abs(c[0]) > 180) {
-                field.setCustomValidity('Use longitude, latitude ou graus, minutos e segundos.');
+                field.setCustomValidity('Use latitude, longitude ou graus, minutos e segundos.');
                 field.reportValidity();
                 return;
               }
@@ -141,8 +141,8 @@ export default function SidePanel() {
             }}>
               <label htmlFor={target}>{label}</label>
               <div className="field">
-                <input key={point?.join()} id={target} name="coord" placeholder="Longitude, latitude"
-                  defaultValue={point?.map(n => n.toFixed(5)).join(', ')}
+                <input key={point?.join()} id={target} name="coord" placeholder="Latitude, longitude"
+                  defaultValue={point ? [point[1], point[0]].map(n => n.toFixed(5)).join(', ') : undefined}
                   onInput={e => e.currentTarget.setCustomValidity('')} />
                 <button className="icon confirm" title="Aplicar coordenadas"><Check /></button>
                 <button type="button" className="icon" title={`Marcar ${label.toLowerCase()} no mapa`}
@@ -229,7 +229,7 @@ export default function SidePanel() {
                   const field = e.currentTarget.elements.namedItem('coord') as HTMLInputElement;
                   const c = parseCoordinates(field.value);
                   if (!c || Math.abs(c[1]) > 90 || Math.abs(c[0]) > 180) {
-                    field.setCustomValidity('Use longitude, latitude ou graus, minutos e segundos.');
+                    field.setCustomValidity('Use latitude, longitude ou graus, minutos e segundos.');
                     field.reportValidity();
                     return;
                   }
@@ -238,8 +238,8 @@ export default function SidePanel() {
                 }}>
                   <div className="field">
                     <input key={w.point.join()} name="coord" aria-label="Coordenadas do marcador"
-                      placeholder="Longitude, latitude"
-                      defaultValue={w.point.map(n => n.toFixed(5)).join(', ')}
+                      placeholder="Latitude, longitude"
+                      defaultValue={[w.point[1], w.point[0]].map(n => n.toFixed(5)).join(', ')}
                       onInput={e => e.currentTarget.setCustomValidity('')} />
                     <button className="icon confirm" title="Aplicar coordenadas"><Check /></button>
                   </div>
