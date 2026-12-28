@@ -3,7 +3,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { Bookmark, Check, Download, FileUp, FolderOpen, Pencil, Plus, Route, Save, Trash2 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { deleteExpedition, listExpeditions, saveExpedition, type Expedition } from '../lib/expeditions';
-import { lengthKm, metricsFor, processProfile, SAMPLE_STEP_M } from '../lib/geo';
+import { lengthKm, metricsFor, processProfile, SAMPLE_STEP_M, PROFILE_ALGO_VERSION } from '../lib/geo';
 import { downloadText, exportKml } from '../lib/kmlExport';
 import { loadSession, persistSession, useStore } from '../store';
 import type { LonLat, RouteData, Waypoint } from '../types';
@@ -53,10 +53,10 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   useEffect(() => auth ? onAuthStateChanged(auth, user => {
     setUid(user && !user.isAnonymous ? user.uid : null);
     // Keep the previous profile visible until the new samples arrive. Profiles
-    // fetched before pixel validation need one more call for the break check.
+    // fetched by an older algorithm version are resampled once.
     const st = useStore.getState();
     if (user && !user.isAnonymous && st.route && st.profile && !st.profileLoading
-        && (st.profile.sampleStepM !== SAMPLE_STEP_M || st.profile.breakPixels === undefined)) {
+        && (st.profile.sampleStepM !== SAMPLE_STEP_M || st.profile.algoVersion !== PROFILE_ALGO_VERSION)) {
       void st.fetchProfile();
     }
   }) : undefined, []);
@@ -94,7 +94,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
       waypoints: item.waypoints ?? [] });
     setSaved({ id: item.id, ownerId: item.ownerId, name: item.name, route, putIn, takeOut,
       waypoints: item.waypoints ?? [], sampleStepM: profile?.sampleStepM ?? 250 });
-    if (profile && (profile.sampleStepM !== SAMPLE_STEP_M || profile.breakPixels === undefined)) {
+    if (profile && (profile.sampleStepM !== SAMPLE_STEP_M || profile.algoVersion !== PROFILE_ALGO_VERSION)) {
       void useStore.getState().fetchProfile();
     }
   }

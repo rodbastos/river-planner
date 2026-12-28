@@ -7,14 +7,15 @@ import { fns } from './lib/firebase';
 import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
-import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, SAMPLE_STEP_M, type SlopeScale } from './lib/geo';
+import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
+  SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
-import type { ElevationProfile, LonLat, RouteData, TrackImport, Waypoint } from './types';
+import type { BreakSide, ElevationProfile, LonLat, RouteData, TrackImport, Waypoint } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
 const VIEW_KEY = 'river-planner:view:v1';
 const SESSION_KEY = 'river-planner:session:v1';
-export const SLOPE_WINDOWS = [0.5, 1, 2, 5, 10, 20];
+export const SLOPE_WINDOWS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
 
 function loadLayers() {
   const defaults = {
@@ -320,21 +321,27 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       async function sample(points: LonLat[]) {
         if (!fns) throw new Error('Firebase unavailable');
-        const call = httpsCallable<{ coords: LonLat[] }, { elevations: ElevationProfile['raw'] }>(
-          fns, 'sample_elevation', { timeout: 300_000 }
-        );
+        const call = httpsCallable<{ coords: LonLat[] }, {
+          elevations: ElevationProfile['raw'];
+          native?: ElevationProfile['native'];
+          waterMask?: ElevationProfile['waterMask'];
+        }>(fns, 'sample_elevation', { timeout: 300_000 });
         const values: ElevationProfile['raw'] = [];
+        const native: NonNullable<ElevationProfile['native']> = [];
+        const mask: NonNullable<ElevationProfile['waterMask']> = [];
         // The callable accepts at most 20,000 coordinates per request.
         for (let i = 0; i < points.length; i += 20_000) {
           const res = await call({ coords: points.slice(i, i + 20_000) });
           if (get().route !== route) throw new Error('Route changed');
           values.push(...res.data.elevations);
+          native.push(...(res.data.native ?? res.data.elevations));
+          mask.push(...(res.data.waterMask ?? res.data.elevations.map(() => null)));
         }
         if (!values.some(v => v != null)) throw new Error('No DEM data');
-        return values;
+        return { values, native, mask };
       }
       const { distKm, coords } = resample(route.line);
-      const raw = await sample(coords);
+      const { values: raw, native, mask } = await sample(coords);
       if (get().route !== route) return;
       // Validate abrupt-break candidates against the native DEM cells.
       const turn = distKm.indexOf(route.line.properties?.bho6?.upstreamFromKm);
@@ -344,21 +351,22 @@ export const useStore = create<AppState>((set, get) => ({
         paths.push(...pixelPaths(route.line, distKm, index));
         keys.push(index);
       }
-      const breakPixels: NonNullable<ElevationProfile['breakPixels']> = {};
+      const breakCells: NonNullable<ElevationProfile['breakCells']> = {};
       if (paths.length && fns) {
         try {
           const call = httpsCallable<{ coords: LonLat[]; pixelPathLengths: number[] },
-            { pixels?: (number[] | null)[] }>(fns, 'sample_elevation', { timeout: 60_000 });
+            { pixels?: (BreakSide | null)[] }>(fns, 'sample_elevation', { timeout: 60_000 });
           const res = await call({ coords: paths.flat(), pixelPathLengths: paths.map(p => p.length) });
           const pixels = res.data.pixels ?? [];
-          // An old function build returns elevations here; only store real triples.
+          // An old function build returns elevations here; only store real cells.
           if (pixels.length === paths.length) {
-            keys.forEach((k, i) => breakPixels[k] = [pixels[2 * i], pixels[2 * i + 1]]);
+            keys.forEach((k, i) => breakCells[k] = [pixels[2 * i], pixels[2 * i + 1]]);
           }
         } catch { /* Candidates stay unvalidated and get normal smoothing. */ }
         if (get().route !== route) return;
       }
-      const profile = processProfile(route.line, { distKm, coords, raw, sampleStepM: SAMPLE_STEP_M, breakPixels });
+      const profile = processProfile(route.line, { distKm, coords, raw, native, waterMask: mask,
+        sampleStepM: SAMPLE_STEP_M, breakCells, algoVersion: PROFILE_ALGO_VERSION });
       set({ profile, profileLoading: false });
     } catch (e) {
       if (get().route !== route) return;
@@ -417,3 +425,11 @@ useStore.subscribe((state, prev) => {
     waypoints: state.waypoints,
   });
 });
+
+// Console diagnostics: window.__perfilCsv() exports the station table.
+if (typeof window !== 'undefined') {
+  (window as unknown as { __perfilCsv?: () => string }).__perfilCsv = () => {
+    const p = useStore.getState().profile;
+    return p ? profileDiagnosticsCsv(p) : 'sem perfil';
+  };
+}

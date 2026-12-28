@@ -77,12 +77,14 @@ def sample_elevation(req: https_fn.CallableRequest) -> dict:
                     code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
                     message="Pixel path too long.",
                 )
-            paths.append(dem.first_three_pixels(path))
+            paths.append(dem.path_cells(path))
         return {"pixels": paths}
 
-    elevations = dem.sample_elevations(points)
+    samples = dem.sample_points(points)
     return {
-        "elevations": elevations,
+        "elevations": [p["elev"] for p in samples],
+        "native": [p["native"] for p in samples],
+        "waterMask": [p["wbm"] for p in samples],
         "tiles": dem.tiles_for_points(points),
         "source": "Copernicus DEM GLO-30",
     }

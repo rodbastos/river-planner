@@ -22,12 +22,23 @@ export interface ElevationProfile {
   distKm: number[];
   /** Sampled coordinates along the route. */
   coords: LonLat[];
-  /** Original centerline DEM samples, retained in both modes. */
+  /** Conditioned centerline DEM samples (bilinear, WBM-aware), retained raw. */
   raw: (number | null)[];
-  /** Native DEM triples in flow order, keyed by the interval's right index. */
-  breakPixels?: Record<number, [number[] | null, number[] | null]>;
+  /** Nearest native DEM cell per station, unsmoothed. */
+  native?: (number | null)[];
+  /** Copernicus Water Body Mask class per station: 0 none, 1 ocean, 2 lake, 3 river. */
+  waterMask?: (number | null)[];
+  /** Native cells collected around break candidates, keyed by right index. */
+  breakCells?: Record<number, [BreakSide | null, BreakSide | null]>;
+  /** Bumped when the conditioning rules change; stale profiles are resampled. */
+  algoVersion?: number;
   /** Processed elevations (m) — monotonic trend, same length. */
   smooth: number[];
+}
+
+export interface BreakSide {
+  elev: number[] | null;
+  wbm: number[] | null;
 }
 
 export interface Waypoint {

@@ -6,16 +6,26 @@ from rasterio.io import MemoryFile
 from rasterio.transform import from_origin
 
 import dem
-from dem import _bilinear_sample, _path_pixels, first_three_pixels
+from dem import _bilinear_sample, path_cells
 
 
-def tiny_tile(data):
+def tiny_tile(data, nodata=-9999):
     mem = MemoryFile()
     tile = mem.open(
         driver="GTiff", width=5, height=5, count=1, dtype="float32",
-        nodata=-9999, transform=from_origin(0, 0.005, 0.001, 0.001),
+        nodata=nodata, transform=from_origin(0, 0.005, 0.001, 0.001),
     )
     tile.write(np.array(data, dtype="float32"), 1)
+    return mem, tile
+
+
+def tiny_wbm(data):
+    mem = MemoryFile()
+    tile = mem.open(
+        driver="GTiff", width=5, height=5, count=1, dtype="uint8",
+        transform=from_origin(0, 0.005, 0.001, 0.001),
+    )
+    tile.write(np.array(data, dtype="uint8"), 1)
     return mem, tile
 
 
@@ -26,29 +36,47 @@ class DemTest(unittest.TestCase):
             nodata=-9999, transform=from_origin(0, 2, 1, 1),
         ) as tile:
             tile.write(np.array([[100, 90, 80], [80, 70, -9999]], dtype="float32"), 1)
-            self.assertEqual(_bilinear_sample(tile, 0.5, 1.5), 100)
-            self.assertEqual(_bilinear_sample(tile, 1, 1), 85)
-            self.assertEqual(_bilinear_sample(tile, 2.5, 1.5), 80)
-            self.assertEqual(_bilinear_sample(tile, 1, 0.1), 75)
-            self.assertEqual(_bilinear_sample(tile, 2, 1), 80)
-            self.assertIsNone(_bilinear_sample(tile, 2.5, 0.5))
-    def test_first_three_pixels_follows_the_traversed_cells(self):
-        data = np.arange(25, dtype="float32").reshape(5, 5)
-        mem, tile = tiny_tile(data)
-        with mem, tile, patch.object(dem, "_open_tile", return_value=tile):
-            # Diagonal crossing yields the corner-touching cells in order.
-            path = [(0.0005, 0.0005), (0.0045, 0.0045)]
-            self.assertEqual(first_three_pixels(path), [20, 16, 12])
-            # A bend revisits cell (3, 0) without counting it twice.
-            path = [(0.0005, 0.0005), (0.0005, 0.0025), (0.0015, 0.0025),
-                    (0.0005, 0.0015)]
-            self.assertEqual(first_three_pixels(path), [20, 15, 10])
-            # Nodata on the path invalidates the side.
-            tile.write(np.where(data == 16, -9999, data).astype("float32"), 1)
-            self.assertIsNone(first_three_pixels([(0.0005, 0.0005), (0.0045, 0.0045)]))
+            self.assertEqual(_bilinear_sample(tile, 0.5, 1.5)["elev"], 100)
+            self.assertEqual(_bilinear_sample(tile, 1, 1)["elev"], 85)
+            self.assertEqual(_bilinear_sample(tile, 2.5, 1.5)["elev"], 80)
+            self.assertEqual(_bilinear_sample(tile, 1, 0.1)["elev"], 75)
+            self.assertEqual(_bilinear_sample(tile, 2, 1)["elev"], 80)
+            self.assertIsNone(_bilinear_sample(tile, 2.5, 0.5)["elev"])
+            self.assertEqual(_bilinear_sample(tile, 1, 1)["native"], 70)
+            self.assertIsNone(_bilinear_sample(tile, 1, 1)["wbm"])
 
-    def test_first_three_pixels_needs_three_cells(self):
-        data = np.arange(25, dtype="float32").reshape(5, 5)
-        mem, tile = tiny_tile(data)
-        with mem, tile, patch.object(dem, "_open_tile", return_value=tile):
-            self.assertIsNone(first_three_pixels([(0.0005, 0.0005), (0.0012, 0.0005)]))
+    def test_conditioned_bilinear_keeps_water_class(self):
+        dem_mem, dem_tile = tiny_tile([
+            [100, 100, 100, 100, 100],
+            [100, 100, 100, 100, 100],
+            [100, 100, 90, 100, 100],
+            [100, 100, 100, 100, 100],
+            [100, 100, 100, 100, 100],
+        ])
+        mask = np.zeros((5, 5), dtype="uint8")
+        mask[2, 2] = 3  # river cell holding the 90 m level
+        wbm_mem, wbm_tile = tiny_wbm(mask)
+        with dem_mem, dem_tile, wbm_mem, wbm_tile:
+            # Centre inside the river cell: only same-class neighbours count.
+            s = _bilinear_sample(dem_tile, 0.0025, 0.0025, wbm_tile)
+            self.assertEqual(s["wbm"], 3)
+            self.assertEqual(s["native"], 90)
+            self.assertEqual(s["elev"], 90)
+            # Centre on terrain: the water cell still blends in as before.
+            s = _bilinear_sample(dem_tile, 0.0025, 0.0034, wbm_tile)
+            self.assertEqual(s["wbm"], 0)
+            self.assertTrue(90 < s["elev"] < 100)
+
+    def test_path_cells_reports_elevation_and_class(self):
+        dem_mem, dem_tile = tiny_tile(np.arange(25).reshape(5, 5))
+        wbm_mem, wbm_tile = tiny_wbm((np.arange(25) % 4).reshape(5, 5))
+        urls = {dem._tile_name(0, 0): dem_tile}
+        def open_any(url):
+            return urls.get(url) or wbm_tile
+        with dem_mem, wbm_mem, patch.object(dem, "_open_tile", side_effect=open_any):
+            path = [(0.0005, 0.0005), (0.0045, 0.0045)]
+            self.assertEqual(path_cells(path), {"elev": [20, 16, 12, 8, 4], "wbm": [0, 0, 0, 0, 0]})
+            # A bend revisits cell (3, 0) without counting it twice.
+            path = [(0.0005, 0.0005), (0.0005, 0.0025), (0.0015, 0.0025), (0.0005, 0.0015)]
+            self.assertEqual(path_cells(path), {"elev": [20, 15, 10, 11], "wbm": [0, 3, 2, 3]})
+            self.assertIsNone(path_cells([(0.0005, 0.0005)]))

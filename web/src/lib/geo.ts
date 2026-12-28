@@ -4,7 +4,7 @@ import lineSliceAlong from '@turf/line-slice-along';
 import { featureCollection, lineString, point } from '@turf/helpers';
 import { Geodesic } from 'geographiclib-geodesic';
 import type { Feature, LineString } from 'geojson';
-import type { ElevationProfile, LonLat, RouteMetrics } from '../types';
+import type { BreakSide, ElevationProfile, LonLat, RouteMetrics } from '../types';
 import type { HydroInfo } from './hydro';
 
 const ellipsoid = new Geodesic.Geodesic(6378137, 1 / 298.257222101);
@@ -173,35 +173,69 @@ function median(values: number[]) {
 
 export const MIN_MEDIAN_DROP_M = 3;
 export const MIN_PIXEL_GAP_M = 2;
+/** Version of the conditioning pipeline; stale profiles are resampled. */
+export const PROFILE_ALGO_VERSION = 2;
+/** WBM transitions 0↔3 flag a candidate as a possible DEM edit artefact. */
+const WBM_ARTEFACT_CLASSES = [0, 3];
+
+export interface BreakInfo {
+  index: number;
+  high: number;
+  low: number;
+  medianDrop: number;
+  pixelGap: number | null;
+  status: 'confirmed' | 'rejected';
+  reason: string;
+  artefact: boolean;
+}
+
+type IntervalInfo =
+  | { ok: false; medianDrop: number | null; reason: string }
+  | { ok: true; medianDrop: number; high: number; low: number };
+
+/** Median comparison 30–150 m upstream/downstream of one station interval. */
+function intervalInfo(raw: ElevationProfile['raw'], d: number[], i: number): IntervalInfo {
+  const before = raw[i - 1], after = raw[i];
+  if (before == null || after == null || before <= after) {
+    return { ok: false, medianDrop: null, reason: 'sem queda' };
+  }
+  const centre = (d[i - 1] + d[i]) / 2;
+  function side(start: number, step: number) {
+    const samples: number[] = [];
+    for (let j = start; j >= 0 && j < d.length; j += step) {
+      const distance = Math.abs(d[j] - centre);
+      if (distance > 0.150 + 1e-8) break;
+      const value = raw[j];
+      if (distance >= 0.030 - 1e-8 && value != null) samples.push(value);
+    }
+    return samples;
+  }
+  const up = side(i - 1, -1), down = side(i, 1);
+  if (up.length < 3 || down.length < 3) {
+    return { ok: false, medianDrop: null, reason: 'amostras insuficientes' };
+  }
+  const high = median(up), low = median(down), drop = high - low;
+  if (drop < MIN_MEDIAN_DROP_M) return { ok: false, medianDrop: drop, reason: 'mediana < 3 m' };
+  // A uniform ramp can also exceed 3 m. Require a concentrated change
+  // with both adjacent readings consistent with their respective levels.
+  if (before - after < 0.4 * drop) return { ok: false, medianDrop: drop, reason: 'queda difusa' };
+  if (Math.abs(before - high) > drop / 2 || Math.abs(after - low) > drop / 2) {
+    return { ok: false, medianDrop: drop, reason: 'adjacentes fora do patamar' };
+  }
+  const supported = (samples: number[], level: number) =>
+    samples.filter(v => Math.abs(v - level) <= drop / 2).length >= 3;
+  if (!supported(up, high) || !supported(down, low)) {
+    return { ok: false, medianDrop: drop, reason: 'patamar sem suporte' };
+  }
+  return { ok: true, medianDrop: drop, high, low };
+}
 
 /** Test the interval between stations, not a synthetic location inside it. */
 function levelBreaks(raw: ElevationProfile['raw'], d: number[]) {
-  const breaks: { index: number; high: number; low: number }[] = [];
+  const breaks: { index: number; high: number; low: number; medianDrop: number }[] = [];
   for (let i = 1; i < raw.length; i++) {
-    const before = raw[i - 1], after = raw[i];
-    if (before == null || after == null || before <= after) continue;
-    const centre = (d[i - 1] + d[i]) / 2;
-    function side(start: number, step: number) {
-      const samples: number[] = [];
-      for (let j = start; j >= 0 && j < d.length; j += step) {
-        const distance = Math.abs(d[j] - centre);
-        if (distance > 0.150 + 1e-8) break;
-        const value = raw[j];
-        if (distance >= 0.030 - 1e-8 && value != null) samples.push(value);
-      }
-      return samples;
-    }
-    const up = side(i - 1, -1), down = side(i, 1);
-    if (up.length < 3 || down.length < 3) continue;
-    const high = median(up), low = median(down), drop = high - low;
-    // A uniform ramp can also exceed 3 m. Require a concentrated change
-    // with both adjacent readings consistent with their respective levels.
-    if (drop < MIN_MEDIAN_DROP_M || before - after < 0.4 * drop) continue;
-    if (Math.abs(before - high) > drop / 2 || Math.abs(after - low) > drop / 2) continue;
-    const supported = (samples: number[], level: number) =>
-      samples.filter(v => Math.abs(v - level) <= drop / 2).length >= 3;
-    if (!supported(up, high) || !supported(down, low)) continue;
-    breaks.push({ index: i, high, low });
+    const info = intervalInfo(raw, d, i);
+    if (info.ok) breaks.push({ index: i, high: info.high, low: info.low, medianDrop: info.medianDrop });
   }
   return breaks;
 }
@@ -239,19 +273,46 @@ export function pixelPaths(line: Feature<LineString>, d: number[], index: number
   return reversed ? [path(1), path(-1)] : [path(-1), path(1)];
 }
 
+/** First three traversed cells of each side, needed for every check. */
+function sideCells(side: BreakSide | null | undefined) {
+  if (!side?.elev || side.elev.length < 3 || !side.elev.slice(0, 3).every(Number.isFinite)) return null;
+  return side;
+}
+
+/** Persistent WBM class on one side: a run of >= 3 consecutive distinct
+ * cells of the same class anywhere along the path. */
+function sideClass(side: BreakSide | null | undefined) {
+  const w = side?.wbm;
+  if (!w) return null;
+  for (let i = 0; i + 3 <= w.length; i++) {
+    if (w[i] != null && w[i] === w[i + 1] && w[i] === w[i + 2]) return w[i];
+  }
+  return null;
+}
+
 export function validatedBreaks(raw: ElevationProfile['raw'], d: number[], turn: number,
-  pixels: ElevationProfile['breakPixels']) {
-  return breakCandidates(raw, d, turn).filter(({ index }) => {
-    const [up, down] = pixels?.[index] ?? [];
-    if (up?.length !== 3 || down?.length !== 3 || !up.every(Number.isFinite) || !down.every(Number.isFinite)) return false;
-    return Math.min(...up) - Math.max(...down) >= MIN_PIXEL_GAP_M;
+  cells: ElevationProfile['breakCells']): BreakInfo[] {
+  return breakCandidates(raw, d, turn).flatMap(({ index, high, low, medianDrop }): BreakInfo[] => {
+    const [upSide, downSide] = cells?.[index] ?? [];
+    const up = sideCells(upSide), down = sideCells(downSide);
+    const upClass = sideClass(up), downClass = sideClass(down);
+    const artefact = upClass != null && downClass != null && upClass !== downClass
+      && WBM_ARTEFACT_CLASSES.includes(upClass) && WBM_ARTEFACT_CLASSES.includes(downClass);
+    const base = { index, high, low, medianDrop, artefact };
+    if (!up || !down) {
+      return [{ ...base, pixelGap: null, status: 'rejected' as const, reason: 'pixels indisponíveis' }];
+    }
+    const pixelGap = Math.min(...up.elev!.slice(0, 3)) - Math.max(...down.elev!.slice(0, 3));
+    return pixelGap >= MIN_PIXEL_GAP_M
+      ? [{ ...base, pixelGap, status: 'confirmed' as const, reason: 'confirmada' }]
+      : [{ ...base, pixelGap, status: 'rejected' as const, reason: 'vão < 2 m' }];
   });
 }
 
 /** Fit each leg in flow order. A local Theil-Sen line rejects isolated DEM
  * spikes without flattening the endpoints of a constant gradient. */
 export function processElevations(raw: ElevationProfile['raw'], turn = -1,
-  distances = raw.map((_, i) => i * SAMPLE_STEP_M / 1000), pixels?: ElevationProfile['breakPixels']): number[] {
+  distances = raw.map((_, i) => i * SAMPLE_STEP_M / 1000), cells?: ElevationProfile['breakCells']): number[] {
   const filled = raw.map(v => v ?? NaN);
   let last = -1;
   for (let i = 0; i < filled.length; i++) {
@@ -295,8 +356,8 @@ export function processElevations(raw: ElevationProfile['raw'], turn = -1,
     blocks.forEach((b, i) => fit.fill(b.mean, b.start, blocks[i + 1]?.start ?? fit.length));
     return fit;
   }
-  const confirmed = validatedBreaks(raw, distances, turn, pixels);
-  function leg(values: number[], d: number[], breaks: typeof confirmed) {
+  const confirmed = validatedBreaks(raw, distances, turn, cells).filter(b => b.status === 'confirmed');
+  function leg(values: number[], d: number[], breaks: { index: number; high: number; low: number }[]) {
     if (!breaks.length) return segment(values, d);
     const result: number[] = [];
     let start = 0, ceiling = Infinity;
@@ -327,9 +388,11 @@ export function processElevations(raw: ElevationProfile['raw'], turn = -1,
 export function processProfile(line: Feature<LineString>, p: Omit<ElevationProfile, 'smooth'>): ElevationProfile {
   const upstreamFromKm = line.properties?.bho6?.upstreamFromKm;
   // Explicit fields discard legacy lateral minima when restoring a saved profile.
-  const { distKm, coords, raw, sampleStepM, breakPixels } = p;
-  const smooth = processElevations(raw, distKm.indexOf(upstreamFromKm), distKm, breakPixels);
-  return { distKm, coords, raw, sampleStepM, upstreamFromKm, smooth, breakPixels };
+  const { distKm, coords, raw, native, waterMask, sampleStepM, breakCells, algoVersion } = p;
+  const turn = distKm.indexOf(upstreamFromKm);
+  const smooth = processElevations(raw, turn, distKm, breakCells);
+  return { distKm, coords, raw, native, waterMask, sampleStepM, upstreamFromKm, smooth,
+    breakCells, algoVersion };
 }
 
 /** Slide a full-length window at the ends instead of amplifying noise over
@@ -439,6 +502,54 @@ export function slopeFeatures(
     coords.push(pointAtKm(line, b));
     return lineString(coords, { band: slopeBand(slope, breaks), slope });
   }));
+}
+
+/** Every interval that looked like a break candidate, with the verdict. */
+export function breakDiagnostics(raw: ElevationProfile['raw'], d: number[], turn: number,
+  cells: ElevationProfile['breakCells']): BreakInfo[] {
+  const judged = new Map(validatedBreaks(raw, d, turn, cells).map(b => [b.index, b]));
+  const slices = turn < 0
+    ? [{ raw, d, flip: 1 }]
+    : [{ raw: raw.slice(0, turn + 1), d: d.slice(0, turn + 1), flip: 1 },
+       { raw: raw.slice(turn).reverse(), d: d.slice(turn).reverse(), flip: -1 }];
+  const out: BreakInfo[] = [];
+  for (const s of slices) {
+    for (let i = 1; i < s.raw.length; i++) {
+      const index = s.flip < 0 ? raw.length - i : i;
+      const done = judged.get(index);
+      if (done) { out.push(done); continue; }
+      const info = intervalInfo(s.raw, s.d, i);
+      if (info.ok) continue; // missing from judged should not happen
+      if (info.medianDrop == null) continue;
+      out.push({ index, high: NaN, low: NaN, medianDrop: info.medianDrop, pixelGap: null,
+        status: 'rejected', reason: info.reason, artefact: false });
+    }
+  }
+  return out;
+}
+
+/** One CSV row per station: raw/native/WBM values, break verdict and final
+ * slope for each analysis window. For console export, not the UI. */
+export function profileDiagnosticsCsv(profile: ElevationProfile,
+  windows = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20]): string {
+  const { distKm, coords, raw, native, waterMask, smooth, upstreamFromKm } = profile;
+  const turn = upstreamFromKm == null ? -1 : distKm.indexOf(upstreamFromKm);
+  const breaks = new Map(breakDiagnostics(raw, distKm, turn, profile.breakCells).map(b => [b.index, b]));
+  const slopes = windows.map(w => slopeWindows(profile, w).map(s => s.slope));
+  const num = (v: number | null | undefined, digits = 2) =>
+    v == null || Number.isNaN(v) ? '' : v.toFixed(digits);
+  const header = ['distKm', 'lon', 'lat', 'native', 'elev', 'wbm', 'medianDrop', 'pixelGap',
+    'breakStatus', 'breakReason', 'artefact', 'smooth', ...windows.map(w => `slope${w}km`)];
+  const rows = distKm.map((km, i) => {
+    const b = breaks.get(i);
+    return [
+      num(km, 3), num(coords[i]?.[0], 6), num(coords[i]?.[1], 6), num(native?.[i]),
+      num(raw[i]), num(waterMask?.[i] ?? null, 0), num(b?.medianDrop), num(b?.pixelGap),
+      b?.status ?? '', b?.reason ?? '', b ? (b.artefact ? 'wbm0-3' : '') : '',
+      num(smooth[i]), ...slopes.map(s => num(s[i])),
+    ].join(',');
+  });
+  return [header.join(','), ...rows].join('\n');
 }
 
 export function metricsFor(

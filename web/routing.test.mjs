@@ -42,36 +42,103 @@ test('a sustained 4.75 m step stays between its original stations in either flow
   const raw = distKm.map((_, i) => i < 30 ? 100 : 95.25);
   raw[19] -= 12;
   raw[37] += 20;
-  const pixels = { 30: [[100, 100, 100], [95.25, 95.25, 95.25]] };
-  const smooth = processElevations(raw, -1, distKm, pixels);
+  const cells = { 30: [{ elev: [100, 100, 100], wbm: [0, 0, 0] },
+    { elev: [95.25, 95.25, 95.25], wbm: [0, 0, 0] }] };
+  const smooth = processElevations(raw, -1, distKm, cells);
   assert.deepEqual(smooth, distKm.map((_, i) => i < 30 ? 100 : 95.25));
   // On an upstream leg the same physical step is a rise in route order; it is
   // still detected in flow order once the leg is reversed.
   const up = processElevations(distKm.map((_, i) => i <= 30 ? 95.25 : 100), 0, distKm,
-    { 31: [[100, 100, 100], [95.25, 95.25, 95.25]] });
+    { 31: [{ elev: [100, 100, 100], wbm: [0, 0, 0] },
+      { elev: [95.25, 95.25, 95.25], wbm: [0, 0, 0] }] });
   assert.deepEqual(up, distKm.map((_, i) => i <= 30 ? 95.25 : 100));
   for (const w of [0.5, 1]) {
     assert.ok(Math.abs(slopeWindows({ distKm, smooth }, w)[30].slope - 4.75 / w) < 1e-8);
   }
 });
 
+test('Rio Grande: WBM 0->3 transition is flagged artefact near -21.87144, -44.12760', () => {
+  // GLO-30 conditioned bilinear, 30 m; index 16 is nearest the coordinate.
+  // Native cells: stations 24-31 sit on an edited channel shelf (1045.5, WBM 3)
+  // isolated inside ~1050 terrain, and station 17 is a WBM 3 island at 1046.0.
+  const raw = [1051.8, 1054.89, 1051.09, 1048.78, 1047.73, 1047.5, 1048.51,
+    1050.72, 1051.61, 1053.99, 1053.5, 1050.73, 1050.44, 1051.94, 1052.68,
+    1052.74, 1051.74, 1046.0, 1048.84, 1050.99, 1051.97, 1054.51, 1053.61,
+    1053.2, 1045.56, 1045.5, 1045.5, 1053.0, 1045.5, 1045.5, 1045.5, 1045.5,
+    1051.58];
+  const distKm = raw.map((_, i) => i * 0.03);
+  // Only candidate: the channel edge at index 24. Upstream starts with the
+  // WBM 3 island then four 0 cells in a row; downstream is the WBM 3 shelf —
+  // a persistent 0->3 transition, so it is flagged but still fails the pixel
+  // gap (1046.0 - 1045.5 = 0.5 m) and receives normal smoothing.
+  const breakCells = { 24: [{ elev: [1046.0, 1052.04, 1055.1, 1054.26, 1055.16, 1053.36],
+      wbm: [3, 0, 0, 0, 0, 0] },
+    { elev: [1045.5, 1045.5, 1045.5, 1054.73, 1045.5, 1045.5], wbm: [3, 3, 3, 0, 3, 3] }] };
+  assert.deepEqual(validatedBreaks(raw, distKm, -1, breakCells)
+      .map(b => [b.index, b.status, b.artefact]), [[24, 'rejected', true]]);
+  const smooth = processElevations(raw, -1, distKm, breakCells);
+  // Within 150 m of the coordinate no step reaches the 3 m threshold.
+  for (let i = 1; i < raw.length; i++) {
+    if (Math.abs(i - 0.5 - 16) * 0.03 <= 0.150 + 1e-8) {
+      assert.ok(smooth[i - 1] - smooth[i] < MIN_MEDIAN_DROP_M);
+    }
+  }
+});
+
+test('Rio Grande: WBM-conditioned sampling keeps the edited shelf flat near -21.61409, -44.10645', () => {
+  // GLO-30 conditioned bilinear, 30 m; index 16 is nearest the coordinate.
+  // Stations 0, 4, 6-8, 10 and 19, 21-28 are WBM 3 channel cells flattened by
+  // Copernicus editing at 1004.0 / 1003.5; conditioning keeps them flat
+  // instead of pulling terrain neighbours into the interpolation.
+  const raw = [1004.0, 1012.46, 1013.54, 1011.29, 1004.0, 1011.66, 1004.0,
+    1004.0, 1004.0, 1012.91, 1004.0, 1012.73, 1018.83, 1016.6, 1014.83,
+    1016.05, 1012.68, 1010.02, 1010.61, 1003.5, 1008.29, 1003.5, 1003.5,
+    1003.5, 1003.5, 1003.5, 1003.5, 1003.5, 1003.5, 1015.42, 1014.87,
+    1014.81, 1015.34];
+  const distKm = raw.map((_, i) => i * 0.03);
+  assert.deepEqual(raw.slice(21, 29), Array(8).fill(1003.5));
+  // Real cells around each candidate: terrain and channel cells interleave.
+  const breakCells = {
+    6: [{ elev: [1004.0, 1020.74, 1017.66, 1012.98, 1004.0, 1004.0], wbm: [3, 0, 0, 0, 3, 3] },
+      { elev: [1004.0, 1004.0, 1018.82, 1004.0, 1019.37, 1004.0, 1004.0, 1019.34], wbm: [3, 3, 0, 3, 0, 3, 3, 0] }],
+    19: [{ elev: [1017.57, 1023.3, 1014.49, 1021.29, 1003.5, 1009.48], wbm: [0, 0, 0, 0, 3, 0] },
+      { elev: [1011.67, 1003.5, 1012.23, 1003.5, 1003.5], wbm: [0, 3, 0, 3, 3] }],
+    21: [{ elev: [1021.29, 1003.5, 1009.48, 1018.13, 1003.5, 1016.42, 1011.67], wbm: [0, 3, 0, 0, 3, 0, 0] },
+      { elev: [1012.23, 1003.5, 1003.5, 1003.5, 1003.5, 1003.5], wbm: [0, 3, 3, 3, 3, 3] }] };
+  const breaks = validatedBreaks(raw, distKm, -1, breakCells);
+  // Only the upper channel edge (terrain 1010.61 -> shelf 1003.5) has a real
+  // pixel gap; the weave of edited and terrain cells elsewhere is rejected,
+  // so no drops are invented inside the plateau.
+  assert.deepEqual(breaks.map(b => [b.index, b.status]),
+    [[6, 'rejected'], [19, 'confirmed'], [21, 'rejected']]);
+  const smooth = processElevations(raw, -1, distKm, breakCells);
+  assert.ok(smooth[18] - smooth[19] > MIN_MEDIAN_DROP_M);
+  assert.ok(Math.max(...smooth.slice(19, 29)) - Math.min(...smooth.slice(19, 29)) < 0.5);
+});
+
 test('Rio Grande: native cells confirm the drop near -21.88820, -44.16099', () => {
-  // GLO-30 bilinear, 30 m from the start of BHO6 1257170, then 4684634 and 2888776.
+  // GLO-30 WBM-conditioned bilinear, 30 m from the start of BHO6 1257170,
+  // then 4684634 and 2888776. Stations 8-11 and 13 are WBM 2 lake cells at
+  // 1052.5; conditioning keeps them flat instead of blending the banks in.
   const raw = [1056.27, 1056.65, 1056.52, 1056.52, 1056.41, 1057.18, 1057.65,
-    1054.76, 1052.73, 1052.50, 1053.41, 1055.42, 1055.48, 1054.50, 1059.70,
+    1054.76, 1052.5, 1052.5, 1052.5, 1052.5, 1055.48, 1052.5, 1059.70,
     1059.81, 1059.40, 1057.14, 1057.06, 1059.87, 1061.64, 1061.49, 1060.70,
     1058.02, 1058.04, 1058.61, 1059.10, 1055.62, 1054.71, 1054.62, 1054.84,
     1055.79, 1058.95, 1060.47, 1059.28, 1061.68];
   const distKm = raw.map((_, i) => i * 0.03);
-  assert.deepEqual(breakCandidates(raw, distKm, -1).map(b => b.index), [7, 27]);
+  assert.deepEqual(breakCandidates(raw, distKm, -1).map(b => b.index), [8, 27]);
   // Native cells beside the fall: a mid-ramp cell sits inside 30 m of the
-  // break, so the first downstream triple is all low. The 1059/1055 step at
-  // index 27 has no matching low plateau and is rejected without pixels.
-  const breakPixels = { 7: [[1056.89, 1056.26, 1056.08], [1052.5, 1052.5, 1052.5]] };
-  assert.deepEqual(validatedBreaks(raw, distKm, -1, breakPixels).map(b => b.index), [7]);
-  const smooth = processElevations(raw, -1, distKm, breakPixels);
-  assert.ok(smooth[6] - smooth[8] > MIN_MEDIAN_DROP_M);
-  assert.ok(slopeWindows({ distKm, smooth }, 0.5)[7].slope > 5);
+  // break, so the first downstream triple is all low (1052.5, WBM 2 lake
+  // cells). The 1059/1055 step at index 27 has no matching low plateau and
+  // is rejected without pixels.
+  const breakCells = { 8: [{ elev: [1056.89, 1056.26, 1056.08], wbm: [0, 0, 0] },
+    { elev: [1052.5, 1052.5, 1052.5], wbm: [2, 2, 2] }] };
+  assert.deepEqual(validatedBreaks(raw, distKm, -1, breakCells)
+      .map(b => [b.index, b.status, b.artefact]),
+    [[8, 'confirmed', false], [27, 'rejected', false]]);
+  const smooth = processElevations(raw, -1, distKm, breakCells);
+  assert.ok(smooth[7] - smooth[8] > MIN_MEDIAN_DROP_M);
+  assert.ok(slopeWindows({ distKm, smooth }, 0.5)[8].slope > 5);
   assert.ok(smooth.every((v, i) => !i || v <= smooth[i - 1]));
 });
 
@@ -359,7 +426,8 @@ test('new routes sample elevations only after OSM refinement, with BHO6 fallback
   globalThis.sampleElevation = async ({ coords, pixelPathLengths }) => {
     if (pixelPathLengths) return { data: { pixels: pixelPathLengths.map(() => null) } };
     samples.push(coords);
-    return { data: { elevations: coords.map((_, i) => 200 - i) } };
+    return { data: { elevations: coords.map((_, i) => 200 - i),
+      native: coords.map((_, i) => 200 - i), waterMask: coords.map(() => 0) } };
   };
   let query;
   globalThis.fetch = async url => {
