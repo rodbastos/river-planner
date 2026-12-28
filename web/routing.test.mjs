@@ -410,6 +410,7 @@ test('new routes sample elevations only after OSM refinement, with BHO6 fallback
       build.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({
         contents: 'export const fns = {}; export const db = null; export const doc = () => null;'
           + ' export const getDoc = async () => ({ exists: () => false });'
+          + ' export const setDoc = async () => {}; export const increment = (n) => n;'
           + ' export const httpsCallable = () => globalThis.sampleElevation;',
       }));
     } }],
