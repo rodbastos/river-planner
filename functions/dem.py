@@ -41,13 +41,16 @@ def _open_tile(url: str):
 
 def _bilinear_sample(dataset, lon: float, lat: float) -> float | None:
     """Bilinear interpolation of the tile at lon/lat. None when nodata."""
-    # Fractional pixel coordinates of the point
+    # GDAL's affine transform references pixel corners. Elevations are at
+    # pixel centres, including for the GLO-30 PixelIsPoint GeoTIFFs.
     fx, fy = ~dataset.transform * (lon, lat)
+    w, h = dataset.width, dataset.height
+    fx = min(max(fx - 0.5, 0.0), w - 1)
+    fy = min(max(fy - 0.5, 0.0), h - 1)
 
     x0, y0 = int(math.floor(fx)), int(math.floor(fy))
     dx, dy = fx - x0, fy - y0
 
-    w, h = dataset.width, dataset.height
     x1 = min(x0 + 1, w - 1)
     y1 = min(y0 + 1, h - 1)
 
@@ -61,14 +64,11 @@ def _bilinear_sample(dataset, lon: float, lat: float) -> float | None:
     if np.isnan(arr).all():
         return None
 
-    # Nearest fallback when bilinear would touch nodata
-    if np.isnan(arr).any():
-        v = arr[int(round(dy)), int(round(dx))]
-        return None if np.isnan(v) else float(v)
-
-    top = arr[0, 0] * (1 - dx) + arr[0, 1] * dx
-    bot = arr[1, 0] * (1 - dx) + arr[1, 1] * dx
-    return float(top * (1 - dy) + bot * dy)
+    # A window on the last row/column can be 1x2, 2x1 or 1x1.
+    weights = np.outer([1 - dy, dy], [1 - dx, dx])[:arr.shape[0], :arr.shape[1]]
+    weights[np.isnan(arr)] = 0
+    total = weights.sum()
+    return float(np.nansum(arr * weights) / total) if total > 0 else None
 
 
 def sample_elevations(points: list[tuple[float, float]]) -> list[float | None]:
@@ -91,9 +91,6 @@ def sample_elevations(points: list[tuple[float, float]]) -> list[float | None]:
             continue
         for i in idxs:
             lon, lat = points[i]
-            if not (ds.bounds.left <= lon <= ds.bounds.right
-                    and ds.bounds.bottom <= lat <= ds.bounds.top):
-                continue
             try:
                 results[i] = _bilinear_sample(ds, lon, lat)
             except Exception:

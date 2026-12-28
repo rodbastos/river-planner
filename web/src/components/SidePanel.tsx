@@ -2,6 +2,7 @@ import { useStore } from '../store';
 import { parseCoordinates } from '../lib/geoparse';
 import { ArrowUpDown, ChartNoAxesCombined, Check, Crosshair, MapPin, Waves, X } from 'lucide-react';
 import { elevAtKm, metricsFor } from '../lib/geo';
+import RouteWarning from './RouteWarning';
 import RouteManager from './RouteManager';
 import type { Choice, HydroInfo } from '../lib/hydro';
 
@@ -72,12 +73,17 @@ export default function SidePanel() {
           }).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
         </dl>
         {profileLoading && <p role="status">Extraindo perfil do Copernicus DEM…</p>}
-        {profileError && <p role="alert">{profileError} <button className="underline" onClick={() => void st().fetchProfile(st().requestedRadiusM)}>Tentar novamente</button></p>}
-        {profile && <p>Copernicus DEM GLO-30 · {profile.distKm.length} amostras</p>}
+        {profileError && <p role="alert">{profileError} <button className="underline" onClick={() => void st().fetchProfile()}>Tentar novamente</button></p>}
+        {profile && <>
+          <p>Copernicus DEM GLO-30 · {profile.distKm.length} amostras · passo de {profile.sampleStepM ?? 250} m</p>
+          {profile.raw.some(v => v == null) &&
+            <p role="alert">Há lacunas no modelo de elevação. O perfil tratado inclui alturas interpoladas.</p>}
+        </>}
       </section>}
 
-      {info && <section>
+      {info && route && <section>
         <h2><Waves />BHO6 · {info.reaches} trechos</h2>
+        <RouteWarning route={route} />
         <RiverList info={info} />
         {turn != null && <p>O tracejado laranja indica subida. No gráfico, a declividade negativa indica subida.</p>}
         <p>Área de drenagem · put-in → take-out</p>

@@ -14,14 +14,16 @@ export interface RouteData {
 }
 
 export interface ElevationProfile {
+  /** Legacy profiles were sampled every 250 m. */
+  sampleStepM?: number;
+  /** Distance at which a downstream route turns upstream (zero for all-upstream). */
+  upstreamFromKm?: number;
   /** Distance along the route in km, aligned with `coords`. */
   distKm: number[];
   /** Sampled coordinates along the route. */
   coords: LonLat[];
   /** Original centerline DEM samples, retained in both modes. */
   raw: (number | null)[];
-  radiusM?: number;
-  minima?: (number | null)[];
   /** Processed elevations (m) — monotonic trend, same length. */
   smooth: number[];
 }

@@ -18,6 +18,7 @@ export function exportKml(opts: {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2"><Document>
 <name>${esc(opts.name)}</name>
+${opts.line.properties?.osmRefined ? '<description>Traçado ajustado com dados © OpenStreetMap contributors (ODbL) https://www.openstreetmap.org/copyright</description>' : ''}
 ${opts.putIn ? pt('Put-in', opts.putIn) : ''}
 ${opts.takeOut ? pt('Take-out', opts.takeOut) : ''}
 <Placemark><name>${esc(opts.name)}</name>

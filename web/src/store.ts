@@ -6,7 +6,8 @@ import type { Feature, LineString } from 'geojson';
 import { fns } from './lib/firebase';
 import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
-import { lateralSamples, lengthKm, PROFILE_RADII, resample, processElevations, sectionMinima, type SlopeScale } from './lib/geo';
+import { refineNewRoute } from './lib/refine';
+import { lengthKm, resample, processProfile, SAMPLE_STEP_M, type SlopeScale } from './lib/geo';
 import type { ElevationProfile, LonLat, RouteData, TrackImport } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
@@ -78,7 +79,7 @@ function readSession(): SessionDoc | null {
       otherLines: Array.isArray(s.otherLines) ? s.otherLines : [],
       putIn: s.putIn ?? null,
       takeOut: s.takeOut ?? null,
-      profile: s.profile ?? null,
+      profile: s.profile?.raw?.some((v: number | null) => v != null) ? processProfile(s.route.line, s.profile) : null,
       comparison: s.comparison ?? null,
       name: typeof s.name === 'string' ? s.name : s.route.name ?? '',
       saved: s.saved?.id && s.saved?.ownerId
@@ -109,8 +110,6 @@ export function persistSession(patch: { [K in keyof SessionDoc]?: SessionDoc[K] 
 
 interface AppState extends ReturnType<typeof loadLayers> {
   route: RouteData | null;
-  editing: boolean;
-  applyEdit: (line: Feature<LineString>) => void;
   otherLines: Feature<LineString>[];
   putIn: LonLat | null;
   takeOut: LonLat | null;
@@ -133,7 +132,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setPoints: (a: LonLat | null, b: LonLat | null) => void;
   findRivers: () => Promise<void>;
   calculateRoute: (allowUpstream?: boolean) => Promise<void>;
-
+  retryOsm: () => Promise<void>;
+  osmNotice: string | null;
   setHoverKm: (v: number | null) => void;
   setSelection: (v: [number, number] | null) => void;
   setSlopeWindowKm: (v: number) => void;
@@ -148,36 +148,30 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setTakeOut: (v: LonLat | null) => void;
   importTrack: (name: string, text: string) => void;
   loadImport: (imp: TrackImport) => void;
-  fetchProfile: (radiusM?: number) => Promise<void>;
-  requestedRadiusM: number;
+  fetchProfile: () => Promise<void>;
   setProfile: (p: ElevationProfile | null) => void;
   clearAll: () => void;
 }
 
-const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: null, routingError: null, pendingRoute: null };
+const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: null, routingError: null, pendingRoute: null, osmNotice: null };
 let request = 0;
-// Keep alternate profiles in memory only so saved routes don't grow with every comparison.
-const minimaCache = new WeakMap<ElevationProfile['raw'], Map<number, ElevationProfile['raw']>>();
+let refinement: AbortController | undefined;
+function nextRequest() {
+  refinement?.abort();
+  refinement = undefined;
+  return ++request;
+}
 const bootSession = loadSession();
 
 export const useStore = create<AppState>((set, get) => ({
   ...idle,
   comparison: bootSession?.comparison ?? null,
-  editing: false,
-  applyEdit: (line) => {
-    const { route, editing } = get();
-    if (!editing || !route) return;
-    set({ ...idle, editing: false, route: { ...route, line, source: 'edited', lengthKm: lengthKm(line) },
-      profile: null, selection: null, hoverKm: null, profileError: null, chartOpen: true });
-    void get().fetchProfile();
-  },
   route: bootSession?.route ?? null,
   otherLines: bootSession?.otherLines ?? [],
   putIn: bootSession?.putIn ?? null,
   takeOut: bootSession?.takeOut ?? null,
   profile: bootSession?.profile ?? null,
   profileLoading: false,
-  requestedRadiusM: 0,
   profileError: null,
   hoverKm: null,
   selection: null,
@@ -200,13 +194,13 @@ export const useStore = create<AppState>((set, get) => ({
   setPutIn: (v) => get().setPoints(v, get().takeOut),
   setTakeOut: (v) => get().setPoints(get().putIn, v),
   setPoints: (putIn, takeOut) => {
-    request++;
+    nextRequest();
     set({ ...idle, putIn, takeOut, picking: null });
   },
   findRivers: async () => {
     const { putIn, takeOut } = get();
     if (!putIn || !takeOut) return;
-    const id = ++request;
+    const id = nextRequest();
     set({ ...idle, routing: 'Buscando rios…', picking: null });
     try {
       const [a, b] = await Promise.all([hydro('snap', putIn), hydro('snap', takeOut)]);
@@ -220,7 +214,7 @@ export const useStore = create<AppState>((set, get) => ({
   calculateRoute: async (allowUpstream = false) => {
     const { choice, route, comparison, pendingRoute } = get();
     if (!choice) return;
-    const id = ++request;
+    const id = nextRequest();
     set({ routing: 'Seguindo o rio…', routingError: null });
     try {
       const result = pendingRoute ?? await hydro('trace', choice);
@@ -230,7 +224,11 @@ export const useStore = create<AppState>((set, get) => ({
         set({ pendingRoute: result, routing: null });
         return;
       }
-      const line = lineString(coords, { bho6: info });
+      set({ routing: 'Ajustando o traçado com OpenStreetMap…' });
+      refinement = new AbortController();
+      const line = await refineNewRoute(lineString(coords, { bho6: info }), refinement.signal);
+      if (id !== request) return;
+      refinement = undefined;
       const original = route?.source === 'imported' ? route : comparison;
       const name = [...new Set([choice[0].name, choice[1].name])].join(' → ');
       set({ ...idle, route: { line, name, source: 'bho6', lengthKm: lengthKm(line) },
@@ -243,12 +241,33 @@ export const useStore = create<AppState>((set, get) => ({
       if (id === request) set({ routing: null, routingError: (e as Error).message });
     }
   },
+  retryOsm: async () => {
+    const { route, routing, choice, profileLoading } = get();
+    if (!route?.line.properties?.bho6 || routing || choice || profileLoading) return;
+    const id = nextRequest();
+    refinement = new AbortController();
+    set({ routing: 'Atualizando traçado OSM…', osmNotice: null });
+    const line = await refineNewRoute(route.line, refinement.signal, true);
+    if (id !== request) return;
+    refinement = undefined;
+    if (get().route !== route) { set({ routing: null }); return; }
+    if (line === route.line || line.properties?.osmUnavailable) {
+      set({ routing: null, osmNotice: line !== route.line
+        ? 'OSM indisponível. Traçado e perfil preservados.'
+        : 'Nenhum novo trecho encontrado. Traçado e perfil preservados.' });
+      return;
+    }
+    set({ routing: null, route: { ...route, line, lengthKm: lengthKm(line) },
+      profile: null, profileError: null, selection: null, hoverKm: null,
+      osmNotice: 'Traçado atualizado com o OpenStreetMap.' });
+    await get().fetchProfile();
+  },
   setProfile: (p) => set({ profile: p }),
 
   importTrack: (name, text) => get().loadImport(parseTrackFile(name, text)),
 
   loadImport: (imp) => {
-    request++;
+    nextRequest();
     set({
       ...idle, comparison: null,
       route: imp.route,
@@ -265,10 +284,10 @@ export const useStore = create<AppState>((set, get) => ({
     void get().fetchProfile();
   },
 
-  fetchProfile: async (radiusM = 0) => {
-    const { route, profile: current } = get();
-    if (!route || (radiusM !== 0 && !PROFILE_RADII.includes(radiusM))) return;
-    set({ profileLoading: true, profileError: null, requestedRadiusM: radiusM });
+  fetchProfile: async () => {
+    const { route } = get();
+    if (!route) return;
+    set({ profileLoading: true, profileError: null });
     try {
       async function sample(points: LonLat[]) {
         if (!fns) throw new Error('Firebase unavailable');
@@ -285,22 +304,10 @@ export const useStore = create<AppState>((set, get) => ({
         if (!values.some(v => v != null)) throw new Error('No DEM data');
         return values;
       }
-      const { distKm, coords } = current ?? resample(route.line, 0.25);
-      const raw = current?.raw ?? await sample(coords);
-      const cache = minimaCache.get(raw) ?? new Map<number, ElevationProfile['raw']>();
-      minimaCache.set(raw, cache);
-      if (current?.radiusM && current.minima) cache.set(current.radiusM, current.minima);
-      if (radiusM && !cache.has(radiusM)) {
-        const fromM = Math.max(0, ...PROFILE_RADII.filter(m => m < radiusM && cache.has(m)));
-        const sides = await sample(lateralSamples(route.line, { distKm, coords }, radiusM, fromM));
-        const results = sectionMinima(cache.get(fromM) ?? raw, sides, radiusM, fromM);
-        results.forEach((values, m) => cache.set(m, values));
-      }
+      const { distKm, coords } = resample(route.line);
+      const raw = await sample(coords);
       if (get().route !== route) return;
-      const minima = cache.get(radiusM);
-      const smooth = processElevations(minima ?? raw,
-        distKm.indexOf(route.line.properties?.bho6?.upstreamFromKm));
-      const profile = { distKm, coords, raw, radiusM, minima, smooth };
+      const profile = processProfile(route.line, { distKm, coords, raw, sampleStepM: SAMPLE_STEP_M });
       set({ profile, profileLoading: false });
     } catch (e) {
       if (get().route !== route) return;
@@ -315,7 +322,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   clearAll: () => {
-    request++;
+    nextRequest();
     set({
       ...idle, comparison: null,
       picking: null,

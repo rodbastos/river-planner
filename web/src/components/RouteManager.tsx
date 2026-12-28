@@ -3,13 +3,13 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { Bookmark, Check, Download, FileUp, FolderOpen, Pencil, Plus, Route, Save, Trash2 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { deleteExpedition, listExpeditions, saveExpedition, type Expedition } from '../lib/expeditions';
-import { lengthKm, metricsFor } from '../lib/geo';
+import { lengthKm, metricsFor, processProfile, SAMPLE_STEP_M } from '../lib/geo';
 import { downloadText, exportKml } from '../lib/kmlExport';
 import { loadSession, persistSession, useStore } from '../store';
 import type { LonLat, RouteData } from '../types';
 
 interface SavedRoute {
-  radiusM: number;
+  sampleStepM: number;
   id: string;
   ownerId: string;
   name: string;
@@ -23,14 +23,14 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const putIn = useStore(s => s.putIn);
   const takeOut = useStore(s => s.takeOut);
   const routing = useStore(s => s.routing);
-  const radiusM = useStore(s => s.profile?.radiusM ?? 0);
+  const sampleStepM = useStore(s => s.profile?.sampleStepM ?? 250);
   const [uid, setUid] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(() => loadSession()?.name ?? null);
   const [saved, setSaved] = useState<SavedRoute | null>(() => {
     const st = useStore.getState();
     const doc = loadSession()?.saved;
     return doc && st.route
-      ? { ...doc, route: st.route, putIn: st.putIn, takeOut: st.takeOut, radiusM: st.profile?.radiusM ?? 0 }
+      ? { ...doc, route: st.route, putIn: st.putIn, takeOut: st.takeOut, sampleStepM }
       : null;
   });
   const [library, setLibrary] = useState(() => !loadSession());
@@ -44,14 +44,14 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const label = name?.trim() || '';
   const dirty = saved
     ? label !== saved.name || route !== saved.route || putIn !== saved.putIn || takeOut !== saved.takeOut
-      || radiusM !== saved.radiusM
+      || sampleStepM !== saved.sampleStepM
     : !!(label || route || putIn || takeOut);
 
   useEffect(() => auth ? onAuthStateChanged(auth, user => {
     setUid(user && !user.isAnonymous ? user.uid : null);
-    // Restore the elevation profile once sign-in is ready for a session restored without one.
+    // Keep the previous profile visible until the 100 m samples arrive.
     const st = useStore.getState();
-    if (user && !user.isAnonymous && st.route && !st.profile && !st.profileLoading) {
+    if (user && !user.isAnonymous && st.route && st.profile?.sampleStepM !== SAMPLE_STEP_M && !st.profileLoading) {
       void st.fetchProfile();
     }
   }) : undefined, []);
@@ -79,15 +79,16 @@ export default function RouteManager({ children }: { children: ReactNode }) {
       requestAnimationFrame(() => title.current?.focus());
       return;
     }
-    const { putIn, takeOut, profile, routeSource } = item;
+    const { putIn, takeOut, routeSource } = item;
+    const profile = item.profile?.raw.some(v => v != null) ? processProfile(item.route, item.profile) : null;
     const route: RouteData = {
       line: item.route, lengthKm: lengthKm(item.route),
       source: routeSource === 'bho6' || routeSource === 'edited' ? routeSource : 'imported',
     };
     useStore.setState({ route, putIn, takeOut, profile, chartOpen: true });
     setSaved({ id: item.id, ownerId: item.ownerId, name: item.name, route, putIn, takeOut,
-      radiusM: profile?.radiusM ?? 0 });
-    if (!profile) void useStore.getState().fetchProfile();
+      sampleStepM: profile?.sampleStepM ?? 250 });
+    if (profile?.sampleStepM !== SAMPLE_STEP_M) void useStore.getState().fetchProfile();
   }
 
   async function remove(item: Pick<SavedRoute, 'id' | 'ownerId' | 'name'>) {
@@ -119,7 +120,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
       const id = await saveExpedition(uid, {
         name: label, route: route.line, routeSource: route.source, putIn, takeOut, profile, metrics,
       }, saved?.id);
-      setSaved({ id, ownerId: uid, name: label, route, putIn, takeOut, radiusM: profile?.radiusM ?? 0 });
+      setSaved({ id, ownerId: uid, name: label, route, putIn, takeOut, sampleStepM });
     } catch (e) {
       setError(`Não foi possível salvar a rota. ${e instanceof Error ? e.message : ''}`);
     } finally { setBusy(null); }

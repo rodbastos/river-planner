@@ -6,61 +6,141 @@ import { build } from 'esbuild';
 import { lineString } from '@turf/helpers';
 
 const { outputFiles } = await build({
-  stdin: { contents: `export * from './src/lib/network'; export * from './src/lib/geo';`, resolveDir: process.cwd() },
+  stdin: { contents: `export * from './src/lib/network'; export * from './src/lib/geo'; export * from './src/lib/refine';`, resolveDir: process.cwd() },
   bundle: true, write: false, format: 'esm',
 });
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`;
-const { snap, trace, resample, processElevations, lateralSamples, sectionMinima, straightKm,
-  prepareDrag, lengthKm, pointAtKm } = await import(moduleUrl);
+const { snap, trace, resample, processElevations, straightKm,
+  processProfile, slopeWindows, slopeStretches, slopeFeatures, slopeQuality,
+  lowOsmCoverage, lengthKm, pointAtKm, refineRoute, refineNewRoute, originSummary } = await import(moduleUrl);
 
-test('drag moves a local stretch without changing endpoints or the original track', () => {
-  const line = lineString([0, 1, 2, 3, 4, 5, 6].map(i => [i * 0.001, 0]));
-  const moved = prepareDrag(line, 3, 0, 200).finish([0.003, 0.001]);
-  const coords = moved.geometry.coordinates;
-  assert.deepEqual(coords[3], [0.003, 0.001]);
-  assert.ok(coords[2][1] > 0 && coords[2][1] < 0.001);
-  for (const i of [0, 1, 5, 6]) assert.deepEqual(coords[i], line.geometry.coordinates[i]);
-  assert.equal(line.geometry.coordinates[3][1], 0);
-  assert.ok(lengthKm(moved) > lengthKm(line));
+const area = [-0.01, -0.01, 0.01, 0.01];
+const way = (name, points) => ({
+  tags: { name }, geometry: points.map(p => p && { lon: p[0], lat: p[1] }),
 });
 
-test('cross sections follow the local direction, including both endpoints', () => {
-  const line = lineString([[-41, -5], [-41, -4.99], [-40.99, -4.99]]);
-  const profile = resample(line);
-  const sides = lateralSamples(line, profile, 50);
-  assert.equal(sides.length, profile.coords.length * 4);
-  for (const i of [0, profile.coords.length - 1]) {
-    const center = profile.coords[i];
-    const section = sides.slice(i * 4, i * 4 + 4);
-    assert.deepEqual(section.map(p => Math.round(straightKm(p, center) * 1000)), [25, 25, 50, 50]);
-    const axis = i === 0 ? 0 : 1;
-    assert.ok((section[0][axis] - center[axis]) * (section[3][axis] - center[axis]) < 0);
-    assert.ok(section.every(p => Math.abs(p[1 - axis] - center[1 - axis]) < 1e-7));
+test('a 2 m/km gradient survives isolated spikes, missing data and a short last sample', () => {
+  const distKm = Array.from({ length: 41 }, (_, i) => i / 10).concat(4.023);
+  const raw = distKm.map(km => 200 - km * 2);
+  raw[5] -= 50;
+  raw[17] += 40;
+  raw[25] = raw[26] = null;
+  const smooth = processElevations(raw, -1, distKm);
+  for (const w of [0.5, 1, 2, 5]) {
+    for (const { slope, a, b } of slopeWindows({ distKm, smooth }, w)) {
+      assert.ok(Math.abs(slope - 2) < 1e-8);
+      assert.ok(Math.abs(b - a - Math.min(w, 4.023)) < 1e-8);
+    }
   }
+  const pooled = processElevations([10, 4, 8, 2]);
+  assert.ok([10, 6, 6, 2].every((value, i) => Math.abs(pooled[i] - value) < 1e-8));
 });
 
-test('cross sections retain lower center samples and ignore missing DEM values', () => {
-  const raw = [100, 30, null, null];
-  const sides = [90, 80, null, 95, 40, 50, 60, 70, null, null, -2, null, null, null, null, null];
-  assert.deepEqual(sectionMinima(raw, sides, 50).get(50), [80, 30, -2, null]);
-  assert.deepEqual(raw, [100, 30, null, null]);
+test('legacy profiles discard lateral minima and use centreline elevations', () => {
+  const line = lineString([[0, 0], [0.02, 0]]);
+  const distKm = [0, 0.25, 0.5, 0.75, 1, 1.25];
+  const raw = distKm.map(d => 12 - d);
+  const legacy = { distKm, raw, smooth: distKm.map(() => 0), minima: distKm.map(() => 1), radiusM: 50 };
+  const profile = processProfile(line, legacy);
+  assert.deepEqual(profile.smooth, raw);
+  assert.equal(profile.raw, legacy.raw);
+  assert.equal(profile.radiusM, undefined);
+  assert.equal(profile.minima, undefined);
+  assert.equal(legacy.smooth[0], 0);
+  assert.deepEqual(slopeQuality(profile, 0.25, 1), { count: 4, missing: 0, deviation: 0 });
+  assert.deepEqual(slopeQuality({ ...profile, raw: [12, 15, null, 10, 14, 15] }, 0.25, 1),
+    { count: 3, missing: 1, deviation: 3 });
 });
 
-test('widening the search only samples new bands and preserves narrower profiles', () => {
-  const line = lineString([[-41, -5], [-41, -4.999]]);
-  const profile = resample(line);
-  const outer = lateralSamples(line, profile, 300, 50);
-  assert.equal(outer.length, 40);
-  assert.equal(Math.round(straightKm(profile.coords[0], outer[0]) * 1000), 75);
-  assert.equal(Math.round(straightKm(profile.coords[0], outer[19]) * 1000), 300);
-  const heights = outer.map(() => 150);
-  heights[6] = 70; // 150 m from the first station
-  heights[39] = 40; // 300 m from the second station
-  const bands = sectionMinima([100, 90], heights, 300, 50);
-  assert.deepEqual(bands.get(100), [100, 90]);
-  assert.deepEqual(bands.get(150), [70, 90]);
-  assert.deepEqual(bands.get(300), [70, 40]);
+test('warn only for known OSM coverage below 90% of the route distance', () => {
+  const coverage = x => lowOsmCoverage(lineString([[0, 0], [x, 0], [1, 0]],
+    { bho6: {}, originRuns: [[1, 'osm'], [2, 'bho6']] }));
+  assert.equal(coverage(0.99), null);
+  assert.equal(coverage(0.90), null);
+  assert.ok(Math.abs(coverage(0.85) - 0.85) < 1e-8);
+  const points = [[0, 0], [1, 0]];
+  assert.equal(lowOsmCoverage(lineString(points, { bho6: {} })), 0);
+  assert.equal(lowOsmCoverage(lineString(points, { bho6: {}, osmRefined: true })), null);
+  assert.equal(lowOsmCoverage(lineString(points)), null);
 });
+
+test('a drop stays local and the chart and map use the same moving window', () => {
+  const line = lineString([[0, 0], [0.02, 0], [0.04, 0]]);
+  const samples = resample(line);
+  const profile = processProfile(line, { ...samples, raw: samples.distKm.map(d => d < 2 ? 100 : 90) });
+  const windows = slopeWindows(profile, 0.5);
+  const features = slopeFeatures(line, profile, 0.5, 'absolute').features;
+  assert.equal(windows[10].slope, 0);
+  assert.equal(windows[20].slope, 20);
+  assert.equal(windows[30].slope, 0);
+  assert.deepEqual(features.map(f => f.properties.slope), windows.map(s => s.slope));
+  assert.deepEqual(features.at(-1).geometry.coordinates.at(-1), [0.04, 0]);
+  assert.ok(features.flatMap(f => f.geometry.coordinates).some(([x]) => x === 0.02));
+});
+
+test('OSM refinement preserves confluence and remaps chainage on both legs', () => {
+  const coords = [[0, 0], [0.001, 0], [0.003, 0], [0.006, 0]];
+  const line = lineString(coords, { bho6: {} });
+  const km = lengthKm(line) / 2;
+  line.properties.bho6 = { rivers: [{ name: 'Rio A', km }, { name: 'Rio B', km, upstream: true }], upstreamFromKm: km };
+  const a = [0.001, 0.0003], b = [0.002, 0.0002], c = [0.004, -0.0003];
+  const ways = [way('Rio A', [coords[0], a, b, coords[2]]), way('Rio B', [coords[3], c, coords[2]])];
+  const { next } = refineRoute(line, ways, area);
+  assert.deepEqual(next.geometry.coordinates, [coords[0], a, b, coords[2], c, coords[3]]);
+  const info = next.properties.bho6;
+  assert.ok(info.upstreamFromKm > km);
+  assert.equal(info.rivers[0].km, info.upstreamFromKm);
+  assert.equal(info.rivers[1].km, lengthKm(next) - info.upstreamFromKm);
+  assert.deepEqual(pointAtKm(next, info.upstreamFromKm), coords[2]);
+  assert.equal(line.properties.bho6.upstreamFromKm, km);
+  assert.equal(refineRoute(next, ways, area), null);
+});
+
+test('Rio Grande: follow the entire OSM bend across connected ways regardless of BHO6 offset', () => {
+  const coords = [[-0.006, 0], [-0.002, 0], [0.002, 0], [0.006, 0]];
+  const line = lineString(coords, { bho6: {} });
+  line.properties.bho6.rivers = [{ name: 'Rio Grande', km: lengthKm(line) }];
+  const before = [coords[0], [-0.004, 0.0001], [-0.002, 0.0001]];
+  const after = [[0.002, 0.0001], [0.004, 0.0001], coords[3]];
+  const bend = [0, 0.005];
+  const refine = points => refineRoute(line, [way('Rio Grande', points)], area).next.geometry.coordinates;
+  const continuous = [...before, bend, ...after];
+  assert.deepEqual(refine(continuous), continuous);
+  const split = [way('Rio Grande', [bend, ...after]), way('Rio Grande', [...before, bend])];
+  assert.deepEqual(refineRoute(line, split, area).next.geometry.coordinates, continuous);
+  const separate = [...before, coords[1], coords[2], ...after];
+  assert.deepEqual(refine([...before, null, ...after]), separate);
+  assert.deepEqual(refineRoute(line, [way('Rio Grande', before), way('Rio Grande', after)], area)
+    .next.geometry.coordinates, separate);
+});
+
+test('entry and exit project onto sparse OSM segments while the original endpoints stay fixed', () => {
+  const start = [-0.004, 0.0004], stop = [0.004, 0.0004];
+  const route = lineString([start, [0, 0.0004], stop], { bho6: {} });
+  route.properties.bho6.rivers = [{ name: 'Rio A', km: lengthKm(route) }];
+  const osm = way('Rio A', [[-0.009, 0], [0.009, 0]]);
+  const { next } = refineRoute(route, [osm], area);
+  const c = next.geometry.coordinates;
+  assert.deepEqual(c[0], start);
+  assert.deepEqual(c.at(-1), stop);
+  assert.ok(straightKm(c[1], [-0.004, 0]) < 1e-6);
+  assert.ok(straightKm(c[2], [0.004, 0]) < 1e-6);
+  assert.equal(refineRoute(next, [osm], area), null);
+  const totals = originSummary(next);
+  assert.deepEqual(totals.map(s => s.source), ['link', 'osm']);
+  assert.ok(Math.abs(totals[0].km - 0.0885) < 0.001);
+  assert.ok(Math.abs(totals[0].km + totals[1].km - lengthKm(next)) < 1e-8);
+});
+
+test('no OSM shortcut across gaps, wrong rivers or reversed ways', () => {
+  const a = [0, 0], b = [0.003, 0], mid = [0.0015, 0.0002];
+  const route = lineString([a, b], { bho6: { rivers: [{ name: 'Rio A', km: 0.334 }] } });
+  const ways = [way('Rio B', [a, mid, b]), way('Rio A', [a, mid, null, b]),
+    way('Rio A', [b, mid, a])];
+  for (const candidate of ways) assert.equal(refineRoute(route, [candidate], area), null);
+  assert.equal(refineRoute(route, [way('Rio A', [a, mid, b])], [-0.01, -0.01, 0.002, 0.01]), null);
+});
+
 const originalFetch = globalThis.fetch;
 after(() => {
   globalThis.fetch = originalFetch;
@@ -107,6 +187,13 @@ test('tributaries meet without including the common downstream reach', async () 
   const raw = samples.distKm.map(d => Math.abs(d - info.upstreamFromKm));
   const smooth = processElevations(raw, turn);
   assert.ok(smooth[0] > smooth[turn] && smooth.at(-1) > smooth[turn]);
+  const profile = processProfile(lineString(coords, { bho6: info }), { ...samples, raw });
+  const windows = slopeWindows(profile, 5);
+  const stretches = slopeStretches(profile, 5);
+  assert.equal(stretches[turn - 1].b, info.upstreamFromKm);
+  assert.equal(stretches[turn].a, info.upstreamFromKm);
+  assert.ok(windows.slice(0, turn).every(w => Math.abs(w.slope - 1) < 1e-8));
+  assert.ok(windows.slice(turn).every(w => Math.abs(w.slope + 1) < 1e-8));
 });
 
 test('both directions on the same reach and across a junction', async () => {
@@ -120,23 +207,127 @@ test('both directions on the same reach and across a junction', async () => {
   assert.deepEqual(processElevations([5, 10], 0), [5, 10]);
 });
 
-test('inserting a point before a confluence preserves the turn and remeasures both legs', async () => {
-  const { coords, info } = await trace([a, b]);
-  const original = lineString(coords, { bho6: info });
-  const edited = prepareDrag(original, 0, 0.5, 0).finish([0.175, 0.21]);
-  const updated = edited.properties.bho6;
-  assert.equal(edited.geometry.coordinates.length, 4);
-  assert.ok(updated.upstreamFromKm > info.upstreamFromKm);
-  assert.equal(updated.rivers[0].km, updated.upstreamFromKm);
-  assert.deepEqual(pointAtKm(edited, updated.upstreamFromKm), J);
-  assert.ok(Math.abs(updated.rivers[1].km - info.rivers[1].km) < 1e-8);
-  assert.equal(original.geometry.coordinates.length, 3);
-  assert.ok(resample(edited).distKm.includes(updated.upstreamFromKm));
-});
-
 test('coincident points and separate outlets are not routes', async () => {
   await assert.rejects(trace([a, a]), /coincidem/);
   await assert.rejects(trace([a, d]), /conexão/);
+});
+
+test('national OSM tiles join shared nodes across cells and reuse cached content', async t => {
+  const fetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = fetch; });
+  const calls = [];
+  const first = [1, 'Rio A', 41, 42, [[-100000, 0], [0, 5000]]];
+  const second = [2, 'Rio A', 42, 43, [[0, 5000], [100000, 0]]];
+  globalThis.fetch = async url => {
+    calls.push(url);
+    if (url.endsWith('/index.json')) return Response.json({ tiles: { '-1_0': 'west', '0_0': 'east' } });
+    const rows = url.endsWith('west.bin') ? [first] : [first, second];
+    return new Response(gzipSync(rows.map(row => JSON.stringify(row)).join('\n')));
+  };
+  const line = lineString([[-0.01, 0], [0.01, 0]], { bho6: { rivers: [{ name: 'Rio A', km: 2.23 }] } });
+  for (let i = 0; i < 2; i++) {
+    const result = await refineNewRoute(line, new AbortController().signal);
+    assert.deepEqual(result.geometry.coordinates, [[-0.01, 0], [0, 0.0005], [0.01, 0]]);
+    assert.equal(originSummary(result)[0].km, lengthKm(result));
+  }
+  assert.equal(calls.filter(url => url.endsWith('.bin')).length, 2);
+  assert.ok(calls.every(url => url.startsWith('/osm/')));
+});
+
+test('secondary Overpass fills the response cache when tiles and primary are down', async t => {
+  const fetch = globalThis.fetch, caches = globalThis.caches;
+  t.after(() => { globalThis.fetch = fetch; globalThis.caches = caches; });
+  const cache = new Map();
+  globalThis.caches = { open: async () => ({
+    match: async key => cache.get(key)?.clone(), put: async (key, response) => cache.set(key, response),
+    keys: async () => [...cache.keys()],
+  }) };
+  const calls = [];
+  const coords = [[-44, -20], [-43.995, -20]];
+  const line = lineString(coords, { bho6: { rivers: [{ name: 'Rio A', km: 0.53 }] } });
+  globalThis.fetch = async url => {
+    if (url.startsWith('/')) return new Response('<html/>');
+    calls.push(new URL(url).hostname);
+    if (calls.length === 1) return new Response(null, { status: 503 });
+    return Response.json({ elements: [way('Rio A', [coords[0], [-43.998, -19.999], coords[1]])] });
+  };
+  for (let i = 0; i < 2; i++) {
+    const result = await refineNewRoute(line, new AbortController().signal);
+    assert.equal(result.properties.osmRefined, true);
+  }
+  assert.deepEqual(calls, ['overpass-api.de', 'overpass.private.coffee']);
+});
+
+test('new routes sample elevations only after OSM refinement, with BHO6 fallback and cancellation', async t => {
+  const { outputFiles } = await build({
+    entryPoints: ['src/store.ts'], bundle: true, write: false, format: 'esm',
+    define: { 'import.meta.env': '{}', 'import.meta.url': JSON.stringify(import.meta.url), 'process.env.NODE_ENV': '"production"' },
+    plugins: [{ name: 'mock-elevation', setup(build) {
+      build.onResolve({ filter: /^(firebase\/functions|\.\/lib\/firebase)$/ }, ({ path }) => ({ path, namespace: 'mock' }));
+      build.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({
+        contents: 'export const fns = {}; export const httpsCallable = () => globalThis.sampleElevation;',
+      }));
+    } }],
+  });
+  const { useStore } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
+  const worker = globalThis.Worker, fetch = globalThis.fetch;
+  t.after(() => { globalThis.Worker = worker; globalThis.fetch = fetch; delete globalThis.sampleElevation; });
+  const start = [-44, -21], bend = [-43.998, -20.9996], end = [-43.996, -21], last = [-43.75, -21];
+  const coords = [start, end, last];
+  const km = lengthKm(lineString(coords, { bho6: {} }));
+  const info = { rivers: [{ name: 'Rio A', km }] };
+  globalThis.Worker = class {
+    postMessage({ id }) { this.onmessage({ data: { id, result: { coords, info } } }); }
+  };
+  const samples = [];
+  globalThis.sampleElevation = async ({ coords }) => {
+    samples.push(coords);
+    return { data: { elevations: coords.map((_, i) => 200 - i) } };
+  };
+  let query;
+  globalThis.fetch = async url => {
+    query = new URL(url).searchParams.get('data');
+    return Response.json({ elements: [way('Rio A', [start, bend, end])] });
+  };
+  const state = useStore.getState;
+  const choice = [{ point: start }, { point: last }];
+  useStore.setState({ choice });
+  await state().calculateRoute();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(query.match(/way\[/g).length >= 2);
+  const { route, profile } = state();
+  assert.deepEqual(route.line.geometry.coordinates, [start, bend, end, last]);
+  assert.ok(route.lengthKm > km);
+  assert.deepEqual(samples, [resample(route.line).coords]);
+  assert.equal(profile.sampleStepM, 100);
+  assert.deepEqual(profile.distKm.slice(0, 3), [0, 0.1, 0.2]);
+  assert.ok(straightKm(samples[0][1], pointAtKm(route.line, 0.1)) < 1e-8);
+  assert.notEqual(samples[0][1][1], start[1]);
+  assert.equal(profile.distKm.at(-1), route.lengthKm);
+  globalThis.fetch = async () => new Response(null, { status: 503 });
+  useStore.setState({ choice });
+  await state().calculateRoute();
+  assert.deepEqual(state().route.line.geometry.coordinates, coords);
+  assert.deepEqual(samples[1], resample(state().route.line).coords);
+  await new Promise(resolve => setImmediate(resolve));
+  const previous = state().profile;
+  await state().retryOsm();
+  assert.equal(state().profile, previous);
+  assert.equal(samples.length, 2);
+  globalThis.fetch = async () => Response.json({ elements: [way('Rio A', [start, bend, end])] });
+  await state().retryOsm();
+  assert.deepEqual(state().route.line.geometry.coordinates, [start, bend, end, last]);
+  assert.deepEqual(originSummary(state().route.line).map(s => s.source), ['osm', 'bho6']);
+  assert.deepEqual(samples[2], resample(state().route.line).coords);
+  assert.equal(state().profile.distKm.at(-1), state().route.lengthKm);
+  globalThis.fetch = async (_, { signal }) => {
+    state().clearAll();
+    signal.throwIfAborted();
+  };
+  useStore.setState({ choice });
+  await state().calculateRoute();
+  assert.equal(state().route, null);
+  assert.equal(samples.length, 3);
 });
 
 test('upstream travel requires confirmation and changing points discards the preview', async t => {
@@ -185,4 +376,26 @@ test('Alto Parnaiba regression with local BHO6 tiles', async t => {
   const up = await network.trace([end, start]);
   assert.equal(up.info.upstreamFromKm, 0);
   assert.deepEqual(up.coords, down.coords.reverse());
+});
+
+test('Rio Cipo uses the national OSM river through the Pedro Sabino crossing without Overpass', async t => {
+  const root = new URL('./public/', import.meta.url);
+  for (const file of ['bho6/v1/index.json', 'osm/v1/index.json']) {
+    if (!await readFile(new URL(file, root)).catch(() => null)) return t.skip('Local tiles required');
+  }
+  const network = await import(moduleUrl + '#cipo');
+  const calls = [];
+  globalThis.fetch = async path => {
+    calls.push(path);
+    return new Response(await readFile(new URL(path.slice(1), root)));
+  };
+  const rio = async point => (await network.snap(point)).find(c => c.name === 'Rio Cipó');
+  const result = await network.trace([await rio([-43.74935, -19.21117]), await rio([-43.76129, -19.20328])]);
+  const line = lineString(result.coords, { bho6: result.info });
+  const next = await network.refineNewRoute(line, new AbortController().signal);
+  assert.ok(calls.every(url => url.startsWith('/')));
+  const osm = network.originSummary(next).find(s => s.source === 'osm');
+  assert.ok(osm && osm.km > 2);
+  assert.ok(next.geometry.coordinates.some(p => straightKm(p, [-43.7585296, -19.206969]) < 0.03));
+  assert.equal(network.resample(next).distKm.at(-1), network.lengthKm(next));
 });

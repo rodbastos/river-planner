@@ -11,7 +11,7 @@ const ellipsoid = new Geodesic.Geodesic(6378137, 1 / 298.257222101);
 const distances = new WeakMap<Feature<LineString>, number[]>();
 
 // Reuse the cumulative length for chart samples, map markers and mouse hover.
-function chainage(line: Feature<LineString>) {
+export function chainage(line: Feature<LineString>) {
   let km = distances.get(line);
   if (!km) {
     km = [0];
@@ -33,47 +33,70 @@ export function lengthKm(line: Feature<LineString>) {
   return km[km.length - 1];
 }
 
-/** A drag starts at a vertex or at a new point inside the segment after it. */
-export function prepareDrag(line: Feature<LineString>, index: number, fraction: number, radiusM: number) {
-  const coords = line.geometry.coordinates as LonLat[];
-  const km = chainage(line);
-  const center = fraction ? km[index] + fraction * (km[index + 1] - km[index]) : km[index];
-  const origin = pointAtKm(line, center);
-  const weights = km.map((d, i) => {
-    if (!i || i === km.length - 1) return 0;
-    if (!radiusM) return !fraction && i === index ? 1 : 0;
-    const t = Math.min(1, Math.abs(d - center) * 1000 / radiusM);
-    return (1 + Math.cos(Math.PI * t)) / 2;
+export type Origin = 'bho6' | 'osm' | 'link' | 'manual' | 'unknown';
+// A run ends at a vertex shared with the next run. Store indices, not
+// kilometres, so distances always come from the same chainage as the profile.
+type Run = [number, Origin];
+function runs(line: Feature<LineString>): Run[] {
+  return line.properties?.originRuns ?? [[line.geometry.coordinates.length - 1,
+    line.properties?.osmRefined ? 'unknown' : 'bho6']];
+}
+
+export function edgeOrigins(line: Feature<LineString>) {
+  const edges = new Array<Origin>(line.geometry.coordinates.length - 1);
+  let start = 0;
+  for (const [end, source] of runs(line)) {
+    edges.fill(source, start, end);
+    start = end;
+  }
+  return edges;
+}
+
+export function originRuns(edges: Origin[]) {
+  const result: Run[] = [];
+  edges.forEach((source, i) => {
+    if (source !== edges[i + 1]) result.push([i + 1, source]);
   });
-  function preview(target: LonLat) {
-    const moved = coords.map(([x, y], i): LonLat => weights[i] ? [
-      x + weights[i] * (target[0] - origin[0]),
-      y + weights[i] * (target[1] - origin[1]),
-    ] : coords[i]);
-    if (fraction) moved.splice(index + 1, 0, target);
-    return moved;
+  return result;
+}
+
+export function originSummary(line: Feature<LineString>) {
+  const distances = chainage(line);
+  const totals = new Map<Origin, number>();
+  let start = 0;
+  for (const [end, source] of runs(line)) {
+    totals.set(source, (totals.get(source) ?? 0) + distances[end] - distances[start]);
+    start = end;
   }
-  function finish(target: LonLat) {
-    const next = lineString(preview(target), { ...line.properties });
-    const info = line.properties?.bho6 as HydroInfo | undefined;
-    if (!info) return next;
-    // River boundaries are vertices. Follow those same vertices after insertion and displacement.
-    const distances = chainage(next);
-    let vertex = 0, end = 0, start = 0;
-    const updated = { ...info };
-    updated.rivers = info.rivers.map((river, i) => {
-      if (river.upstream && !info.rivers[i - 1]?.upstream) updated.upstreamFromKm = start;
-      end += river.km;
-      while (vertex < km.length - 1 && km[vertex] < end - 1e-7) vertex++;
-      const stop = distances[vertex + (fraction && vertex > index ? 1 : 0)];
-      const segment = { ...river, km: stop - start };
-      start = stop;
-      return segment;
-    });
-    next.properties.bho6 = updated;
-    return next;
-  }
-  return { preview, finish };
+  return [...totals].map(([source, km]) => ({ source, km }));
+}
+
+export function lowOsmCoverage(line: Feature<LineString>) {
+  if (!line.properties?.bho6 || !lengthKm(line)) return null;
+  const sources = originSummary(line);
+  if (sources.some(s => s.source === 'unknown')) return null;
+  const coverage = (sources.find(s => s.source === 'osm')?.km ?? 0) / lengthKm(line);
+  return coverage < 0.9 ? coverage : null;
+}
+
+// River boundaries are vertices. Track them across insertions and replacements.
+export function updateRivers(line: Feature<LineString>, next: Feature<LineString>,
+  newIndex: (vertex: number) => number) {
+  const info = line.properties?.bho6 as HydroInfo | undefined;
+  if (!info) return;
+  const km = chainage(line), distances = chainage(next);
+  let vertex = 0, end = 0, start = 0;
+  const updated = { ...info };
+  updated.rivers = info.rivers.map((river, i) => {
+    if (river.upstream && !info.rivers[i - 1]?.upstream) updated.upstreamFromKm = start;
+    end += river.km;
+    while (vertex < km.length - 1 && km[vertex] < end - 1e-7) vertex++;
+    const stop = distances[newIndex(vertex)];
+    const segment = { ...river, km: stop - start };
+    start = stop;
+    return segment;
+  });
+  next.properties!.bho6 = updated;
 }
 
 export function hoverDistance(line: Feature<LineString>, index: number, pos: LonLat) {
@@ -85,22 +108,28 @@ export function hoverDistance(line: Feature<LineString>, index: number, pos: Lon
 export const straightKm = (a: LonLat, b: LonLat) =>
   distance(point(a), point(b), { units: 'kilometers' });
 
-/** Resample the line every `stepKm` kilometers (plus endpoints). */
-export function resample(line: Feature<LineString>, stepKm = 0.25): {
+export const SAMPLE_STEP_M = 100;
+
+/** Fixed centreline stations plus endpoints and the confluence. */
+export function resample(line: Feature<LineString>): {
   distKm: number[];
   coords: LonLat[];
 } {
+  const stepKm = SAMPLE_STEP_M / 1000;
   const total = lengthKm(line);
   const distKm: number[] = [];
   const coords: LonLat[] = [];
   const turn = line.properties?.bho6?.upstreamFromKm;
-  for (let d = 0; d < total; d += stepKm) {
+  for (let i = 0; i * stepKm < total - 1e-8; i++) {
+    const d = i * stepKm;
+    if (i && Math.abs(d - turn) < 1e-8) continue;
     distKm.push(d);
     coords.push(pointAtKm(line, d));
-    if (turn > d && turn < d + stepKm && turn < total) {
-      distKm.push(turn);
-      coords.push(pointAtKm(line, turn));
-    }
+  }
+  if (turn > 0 && turn < total) {
+    const i = distKm.findIndex(d => d > turn);
+    distKm.splice(i < 0 ? distKm.length : i, 0, turn);
+    coords.splice(i < 0 ? coords.length : i, 0, pointAtKm(line, turn));
   }
   // ensure exact endpoint
   const end = line.geometry.coordinates[line.geometry.coordinates.length - 1] as LonLat;
@@ -124,44 +153,6 @@ export function pointAtKm(line: Feature<LineString>, km: number): LonLat {
   return [c[lo][0] + t * (c[hi][0] - c[lo][0]), c[lo][1] + t * (c[hi][1] - c[lo][1])];
 }
 
-export const PROFILE_RADII = [25, 50, 100, 150, 200, 250, 300];
-const lateralStepM = 25;
-
-export function lateralSamples(line: Feature<LineString>, profile: Pick<ElevationProfile, 'coords' | 'distKm'>,
-  radiusM: number, fromM = 0): LonLat[] {
-  const offsetsM: number[] = [];
-  for (let m = fromM + lateralStepM; m <= radiusM; m += lateralStepM) offsetsM.push(-m, m);
-  return profile.coords.flatMap(([lon, lat], i) => {
-    // Estimate the local tangent from the geometry, not the 250 m sample spacing.
-    const km = profile.distKm[i];
-    const a = pointAtKm(line, km - 0.025);
-    const b = pointAtKm(line, km + 0.025);
-    const normal = ellipsoid.Inverse(a[1], a[0], b[1], b[0]).azi1! + 90;
-    return offsetsM.map((offset): LonLat => {
-      const p = ellipsoid.Direct(lat, lon, normal, offset);
-      return [p.lon2!, p.lat2!];
-    });
-  });
-}
-
-export function sectionMinima(raw: ElevationProfile['raw'], sides: ElevationProfile['raw'],
-  radiusM: number, fromM = 0) {
-  const n = 2 * (radiusM - fromM) / lateralStepM;
-  if (sides.length !== raw.length * n) throw new Error('Incomplete cross sections');
-  const results = new Map<number, ElevationProfile['raw']>();
-  const minima = raw.slice();
-  for (let j = 0; j < n; j += 2) {
-    const distance = fromM + (j / 2 + 1) * lateralStepM;
-    for (let i = 0; i < raw.length; i++) {
-      const index = i * n + j;
-      const min = Math.min(minima[i] ?? Infinity, sides[index] ?? Infinity, sides[index + 1] ?? Infinity);
-      minima[i] = Number.isFinite(min) ? min : null;
-    }
-    if (PROFILE_RADII.includes(distance)) results.set(distance, minima.slice());
-  }
-  return results;
-}
-
 export function sliceKm(
   line: Feature<LineString>,
   startKm: number,
@@ -175,54 +166,102 @@ export function sliceKm(
   return lineSliceAlong(line, startKm, stopKm, { units: 'kilometers' });
 }
 
-/** Process each leg in the direction of flow, sharing one elevation at the junction. */
-export function processElevations(raw: (number | null)[], turn = -1): number[] {
-  if (turn === 0) return processElevations([...raw].reverse()).reverse();
-  if (turn > 0) {
-    const down = processElevations(raw.slice(0, turn + 1));
-    const up = processElevations(raw.slice(turn).reverse()).reverse();
-    down[turn] = Math.min(down[turn], up[0]);
-    return down.concat(up.slice(1));
-  }
-  const n = raw.length;
-  const filled = raw.map((v) => (v == null ? NaN : v));
-  // nearest fill
-  for (let i = 0; i < n; i++) {
-    if (Number.isNaN(filled[i])) {
-      let j = i - 1;
-      while (j >= 0 && Number.isNaN(filled[j])) j--;
-      let k = i + 1;
-      while (k < n && Number.isNaN(filled[k])) k++;
-      if (j >= 0 && k < n) filled[i] = filled[j]; // upstream value wins
-      else if (j >= 0) filled[i] = filled[j];
-      else if (k < n) filled[i] = filled[k];
-      else filled[i] = 0;
-    }
-  }
-  // isotonic (non-increasing downstream) via cumulative minimum of a smoothed series
-  const win = Math.min(7, Math.floor((n - 1) / 2));
-  const sm = filled.map((_, i) => {
-    const a = Math.max(0, i - win), b = Math.min(n - 1, i + win);
-    let s = 0;
-    for (let j = a; j <= b; j++) s += filled[j];
-    return s / (b - a + 1);
-  });
-  for (let i = 1; i < sm.length; i++) sm[i] = Math.min(sm[i], sm[i - 1]);
-  return sm;
+function median(values: number[]) {
+  values.sort((a, b) => a - b);
+  return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
 }
 
-export function slopeSeries(profile: ElevationProfile, windowKm: number): number[] {
-  const { distKm, smooth } = profile;
-  return distKm.map((d, i) => {
-    const a = Math.max(0, d - windowKm / 2);
-    const b = Math.min(distKm[distKm.length - 1], d + windowKm / 2);
-    if (b - a < 0.05) return 0;
-    // find nearest indices
-    let iA = i, iB = i;
-    while (iA > 0 && distKm[iA] > a) iA--;
-    while (iB < distKm.length - 1 && distKm[iB] < b) iB++;
-    return ((smooth[iA] - smooth[iB]) / (distKm[iB] - distKm[iA])) ;
+/** Fit each leg in flow order. A local Theil-Sen line rejects isolated DEM
+ * spikes without flattening the endpoints of a constant gradient. */
+export function processElevations(raw: ElevationProfile['raw'], turn = -1,
+  distances = raw.map((_, i) => i * SAMPLE_STEP_M / 1000)): number[] {
+  const filled = raw.map(v => v ?? NaN);
+  let last = -1;
+  for (let i = 0; i < filled.length; i++) {
+    if (!Number.isFinite(filled[i])) continue;
+    for (let j = last + 1; j < i; j++) {
+      filled[j] = last < 0 ? filled[i] : filled[last] + (filled[i] - filled[last]) *
+        (distances[j] - distances[last]) / (distances[i] - distances[last]);
+    }
+    last = i;
+  }
+  if (last < 0) throw new Error('Perfil sem dados de elevação.');
+  filled.fill(filled[last], last + 1);
+
+  function leg(values: number[], d: number[]) {
+    const fit = values.map((v, i) => {
+      if (values.length < 5) return v;
+      const start = Math.max(0, Math.min(i - 2, values.length - 5));
+      const slopes: number[] = [];
+      for (let j = start; j < start + 5; j++) {
+        for (let k = j + 1; k < start + 5; k++) {
+          if (d[k] !== d[j]) slopes.push((values[k] - values[j]) / (d[k] - d[j]));
+        }
+      }
+      const slope = slopes.length ? median(slopes) : 0;
+      return median(values.slice(start, start + 5).map((y, j) => y + slope * (d[i] - d[start + j])));
+    });
+    // Weighted isotonic regression (pool adjacent violators). Unlike a running
+    // minimum, a low outlier cannot pin every subsequent station to its height.
+    const blocks: { start: number; mean: number; weight: number }[] = [];
+    for (let i = 0; i < fit.length; i++) {
+      const width = Math.abs((d[i + 1] ?? d[i]) - (d[i - 1] ?? d[i]));
+      const block = { start: i, mean: fit[i], weight: width || 1 };
+      while (blocks.length && blocks[blocks.length - 1].mean < block.mean) {
+        const prev = blocks.pop()!;
+        block.start = prev.start;
+        block.mean = (prev.mean * prev.weight + block.mean * block.weight) / (prev.weight + block.weight);
+        block.weight += prev.weight;
+      }
+      blocks.push(block);
+    }
+    blocks.forEach((b, i) => fit.fill(b.mean, b.start, blocks[i + 1]?.start ?? fit.length));
+    return fit;
+  }
+  if (turn < 0) return leg(filled, distances);
+  const up = leg(filled.slice(turn).reverse(), distances.slice(turn).reverse()).reverse();
+  if (!turn) return up;
+  const down = leg(filled.slice(0, turn + 1), distances.slice(0, turn + 1));
+  down[turn] = Math.min(down[turn], up[0]);
+  return down.concat(up.slice(1));
+}
+
+export function processProfile(line: Feature<LineString>, p: Omit<ElevationProfile, 'smooth'>): ElevationProfile {
+  const upstreamFromKm = line.properties?.bho6?.upstreamFromKm;
+  // Explicit fields discard legacy lateral minima when restoring a saved profile.
+  const { distKm, coords, raw, sampleStepM } = p;
+  const smooth = processElevations(raw, distKm.indexOf(upstreamFromKm), distKm);
+  return { distKm, coords, raw, sampleStepM, upstreamFromKm, smooth };
+}
+
+/** Slide a full-length window at the ends instead of amplifying noise over
+ * half the requested distance. Never mix upstream and downstream samples. */
+export function slopeWindows(profile: ElevationProfile, windowKm: number) {
+  const { distKm, upstreamFromKm: turn } = profile;
+  const total = distKm[distKm.length - 1];
+  return distKm.map(d => {
+    const upstream = turn != null && d >= turn;
+    const start = upstream ? turn : 0, end = upstream ? total : turn ?? total;
+    const a = Math.max(start, Math.min(d - windowKm / 2, end - windowKm));
+    const b = Math.min(end, a + windowKm);
+    const drop = elevAtKm(profile, a) - elevAtKm(profile, b);
+    return { a, b, drop, slope: b > a ? drop / (b - a) : 0 };
   });
+}
+
+/** A descriptive residual, not a statistical error bound on the gradient. */
+export function slopeQuality(profile: ElevationProfile, a: number, b: number) {
+  const raw = profile.raw;
+  const residuals: number[] = [];
+  let missing = 0;
+  for (let i = 0; i < profile.distKm.length; i++) {
+    if (profile.distKm[i] < a - 1e-8) continue;
+    if (profile.distKm[i] > b + 1e-8) break;
+    const value = raw[i];
+    if (value == null) missing++;
+    else residuals.push(Math.abs(value - profile.smooth[i]));
+  }
+  return { count: residuals.length, missing, deviation: residuals.length ? median(residuals) : null };
 }
 
 export type SlopeScale = 'absolute' | 'relative';
@@ -253,23 +292,17 @@ export function elevAtKm(p: ElevationProfile, km: number): number {
   return p.smooth[lo] * (1 - t) + p.smooth[hi] * t;
 }
 
-/** Partition the route into contiguous windowKm stretches with their mean slope (m/km).
- *  A short final sliver (< half window) is merged into the last stretch. */
+/** Assign each point on the map to the closest chart station on its leg. */
 export function slopeStretches(profile: ElevationProfile, windowKm: number) {
-  const { distKm } = profile;
-  const total = distKm[distKm.length - 1];
-  const spans: [number, number][] = [];
-  for (let a = 0; a < total - 1e-9; a += windowKm) spans.push([a, Math.min(a + windowKm, total)]);
-  const last = spans[spans.length - 1];
-  if (spans.length > 1 && last[1] - last[0] < windowKm / 2) {
-    spans[spans.length - 2][1] = last[1];
-    spans.pop();
-  }
-  return spans.map(([a, b]) => ({ a, b, slope: (elevAtKm(profile, a) - elevAtKm(profile, b)) / (b - a) }));
+  const { distKm: d, upstreamFromKm: turn } = profile;
+  return slopeWindows(profile, windowKm).map(({ slope }, i) => ({
+    a: !i || d[i] === turn ? d[i] : (d[i - 1] + d[i]) / 2,
+    b: i === d.length - 1 ? d[i] : d[i + 1] === turn ? d[i + 1] : (d[i] + d[i + 1]) / 2,
+    slope,
+  }));
 }
 
-/** One feature per windowKm stretch, sliced from the original line to keep its
- *  vertices (curves), tagged with the band of the stretch's mean slope. */
+/** Walk the original route once, preserving every bend between stations. */
 export function slopeFeatures(
   line: Feature<LineString>,
   profile: ElevationProfile,
@@ -280,9 +313,16 @@ export function slopeFeatures(
   const breaks = slopeBreaks(stretches.map((s) => s.slope), scale);
   const km = chainage(line);
   const verts = line.geometry.coordinates;
-  return featureCollection(stretches.map(({ a, b, slope }) =>
-    lineString([pointAtKm(line, a), ...verts.filter((_, j) => km[j] > a && km[j] < b), pointAtKm(line, b)],
-      { band: slopeBand(slope, breaks) })));
+  let vertex = 0;
+  return featureCollection(stretches.map(({ a, b, slope }) => {
+    const coords: number[][] = [pointAtKm(line, a)];
+    while (vertex < km.length && km[vertex] < b) {
+      if (km[vertex] > a) coords.push(verts[vertex]);
+      vertex++;
+    }
+    coords.push(pointAtKm(line, b));
+    return lineString(coords, { band: slopeBand(slope, breaks), slope });
+  }));
 }
 
 export function metricsFor(
