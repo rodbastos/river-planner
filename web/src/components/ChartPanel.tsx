@@ -34,6 +34,7 @@ export default function ChartPanel() {
   const totalSpanMs = useRef(0);
   const telemetrySeries = useStore(s => s.telemetrySeries);
   const telemetryStats = useStore(s => s.telemetryStats);
+  const statsStatus = useStore(s => s.statsStatus);
   const seriesLoading = useStore(s => s.seriesLoading);
   const seriesError = useStore(s => s.seriesError);
   const st = useStore.getState;
@@ -342,6 +343,8 @@ export default function ChartPanel() {
         <select aria-label="Estação telemétrica" value={stationCode ?? ''}
           onChange={e => st().selectStation(e.target.value || null)}>
           {!stations?.length && <option value="">—</option>}
+          {stationCode && !stations?.some(s => s.code === stationCode) &&
+            <option value={stationCode}>{stationCode}</option>}
           {stations?.map(s => <option key={s.code} value={s.code}>
             {s.name}{s.river && s.river !== 'N/A' ? ` · ${s.river}` : ''}
             {' · '}{fmt(s.distKm)} km{s.operating ? '' : ' (inativa)'}
@@ -372,7 +375,15 @@ export default function ChartPanel() {
         <span>{stationsLoading ? 'Buscando estações na ANA…'
           : seriesLoading ? 'Carregando série…'
           : stationsError ?? seriesError
-          ?? (station ? `${station.kind === 'Fluviometrica' ? 'Fluviométrica' : 'Pluviométrica'} · ${station.municipality}/${station.uf} · ANA/Hidro` : '')}</span>
+          ?? (station ? `${station.kind === 'Fluviometrica' ? 'Fluviométrica' : 'Pluviométrica'} · ${station.municipality}/${station.uf} · ANA/Hidro` : '')
+            + (statsStatus === 'loading' ? ' · calculando climatologia…'
+            : statsStatus === 'empty' ? ' · sem histórico convencional — só a série recente'
+            : statsStatus === 'error' ? ' · estatísticas indisponíveis (falha na ANA)'
+            : statsStatus === 'ok' && station?.kind === 'Fluviometrica'
+              && (!telemetryStats?.vars?.vazao || !telemetryStats?.vars?.cota)
+              ? ` · sem histórico de ${[!telemetryStats?.vars?.vazao && 'vazão',
+                  !telemetryStats?.vars?.cota && 'cota'].filter(Boolean).join(' e ')}`
+            : '')}</span>
       </> : <>
         {(['elevation', 'slope'] as const).map(mode => <button className="btn" key={mode}
           aria-pressed={mode === chartMode} onClick={() => st().setChartMode(mode)}>

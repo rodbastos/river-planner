@@ -71,6 +71,8 @@ export interface SessionDoc {
   waypoints: Waypoint[];
   name: string;
   saved: { id: string; ownerId: string; name: string } | null;
+  telemetryStation: string | null;
+  telemetryRange: string;
 }
 
 function readSession(): SessionDoc | null {
@@ -96,6 +98,8 @@ function readSession(): SessionDoc | null {
       saved: s.saved?.id && s.saved?.ownerId
         ? { id: s.saved.id, ownerId: s.saved.ownerId, name: s.saved.name ?? '' }
         : null,
+      telemetryStation: typeof s.telemetryStation === 'string' ? s.telemetryStation : null,
+      telemetryRange: typeof s.telemetryRange === 'string' ? s.telemetryRange : 'MESES_12',
     };
   } catch {
     return null;
@@ -139,6 +143,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   telemetryRange: string;
   telemetrySeries: TelemetrySample[] | null;
   telemetryStats: TelemetryStats | null;
+  statsStatus: 'idle' | 'loading' | 'ok' | 'empty' | 'error';
   seriesLoading: boolean;
   seriesError: string | null;
   sidebarOpen: boolean;
@@ -186,7 +191,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
 
 const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: null, routingError: null, pendingRoute: null, osmNotice: null };
 const telemetryReset = { telemetryStations: null, telemetryLoading: false, telemetryError: null,
-  stationCode: null, telemetrySeries: null, telemetryStats: null, seriesLoading: false, seriesError: null };
+  stationCode: null, telemetrySeries: null, telemetryStats: null, statsStatus: 'idle' as const,
+  seriesLoading: false, seriesError: null };
 const seriesCache = new Map<string, TelemetrySample[]>();
 const statsCache = new Map<string, TelemetryStats>();
 let request = 0;
@@ -213,7 +219,8 @@ export const useStore = create<AppState>((set, get) => ({
   hoverKm: null,
   selection: null,
   ...telemetryReset,
-  telemetryRange: 'MESES_12',
+  stationCode: bootSession?.telemetryStation ?? null,
+  telemetryRange: bootSession?.telemetryRange ?? 'MESES_12',
   ...loadLayers(),
   chartMode: 'elevation',
   chartOpen: true,
@@ -244,6 +251,8 @@ export const useStore = create<AppState>((set, get) => ({
     if (!route) { set({ telemetryError: 'Trace uma rota para buscar estações.' }); return; }
     if (!fns) { set({ telemetryError: 'Firebase não configurado — sem acesso à telemetria.' }); return; }
     set({ telemetryLoading: true, telemetryError: null });
+    // Com estação salva na sessão, a série já carrega enquanto a lista vem em background.
+    if (get().stationCode) { void get().fetchTelemetry(); void get().fetchStats(); }
     try {
       const call = httpsCallable<{ coords: LonLat[] }, { stations: TelemetryStation[] }>(
         fns, 'telemetry_stations', { timeout: 180_000 });
@@ -253,7 +262,10 @@ export const useStore = create<AppState>((set, get) => ({
       set({ telemetryStations: stations, telemetryLoading: false,
         telemetryError: stations.length ? null : 'Nenhuma estação telemétrica a menos de 200 km da rota.' });
       const first = stations.find(s => s.operating && s.kind === 'Fluviometrica') ?? stations[0];
-      if (first) get().selectStation(first.code);
+      const saved = stations.find(s => s.code === get().stationCode);
+      const pick = saved ?? first;
+      // Estação salva presente na lista: a série já está carregando, só mantém.
+      if (pick && pick.code !== get().stationCode) get().selectStation(pick.code);
     } catch (e) {
       if (get().route !== route) return;
       set({ telemetryLoading: false,
@@ -263,7 +275,8 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
   selectStation: (code) => {
-    set({ stationCode: code, telemetrySeries: null, telemetryStats: null, seriesError: null });
+    set({ stationCode: code, telemetrySeries: null, telemetryStats: null,
+      statsStatus: 'idle', seriesError: null });
     if (code) { void get().fetchTelemetry(); void get().fetchStats(); }
   },
   setTelemetryRange: (r) => {
@@ -294,16 +307,21 @@ export const useStore = create<AppState>((set, get) => ({
   fetchStats: async () => {
     const { stationCode: code } = get();
     if (!code || !fns) return;
+    const statusOf = (s: TelemetryStats) =>
+      Object.keys(s.vars ?? {}).length ? 'ok' as const : 'empty' as const;
     const cached = statsCache.get(code);
-    if (cached) { set({ telemetryStats: cached }); return; }
+    if (cached) { set({ telemetryStats: cached, statsStatus: statusOf(cached) }); return; }
+    set({ statsStatus: 'loading' });
     try {
       const call = httpsCallable<{ code: string }, { stats: TelemetryStats }>(
         fns, 'telemetry_stats', { timeout: 300_000 });
       const res = await call({ code });
       if (get().stationCode !== code) return;
       statsCache.set(code, res.data.stats);
-      set({ telemetryStats: res.data.stats });
-    } catch { /* Sem estatística: o gráfico segue só com a série. */ }
+      set({ telemetryStats: res.data.stats, statsStatus: statusOf(res.data.stats) });
+    } catch {
+      if (get().stationCode === code) set({ statsStatus: 'error' });
+    }
   },
   setPutIn: (v) => get().setPoints(v, get().takeOut),
   setTakeOut: (v) => get().setPoints(get().putIn, v),
@@ -521,7 +539,8 @@ useStore.subscribe((state, prev) => {
 });
 
 useStore.subscribe((state, prev) => {
-  const keys = ['route', 'otherLines', 'comparison', 'putIn', 'takeOut', 'profile', 'waypoints'] as const;
+  const keys = ['route', 'otherLines', 'comparison', 'putIn', 'takeOut', 'profile',
+    'waypoints', 'stationCode', 'telemetryRange'] as const;
   if (keys.every(k => state[k] === prev[k])) return;
   persistSession({
     route: state.route,
@@ -531,6 +550,8 @@ useStore.subscribe((state, prev) => {
     takeOut: state.takeOut,
     profile: state.profile,
     waypoints: state.waypoints,
+    telemetryStation: state.stationCode,
+    telemetryRange: state.telemetryRange,
   });
 });
 
