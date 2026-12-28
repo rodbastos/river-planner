@@ -70,7 +70,7 @@ export default function ImagesPanel() {
           const m = p.wpid ? markers.get(p.wpid) : undefined;
           return <div key={p.id} className="img-card">
             <button className="img-open" title={`${p.name} · ${m?.label ?? ''}`}
-              onClick={() => { setSel(p); if (p.source === 'places') st().countGmaps({ media: 1 }); }}>
+              onClick={() => setSel(p)}>
               <img src={p.thumb} alt={p.name} loading="lazy" />
               <span>{p.name}</span>
               {p.date && <em className="img-date">{fmtDate(p.date)}</em>}

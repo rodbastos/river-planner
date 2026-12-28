@@ -12,6 +12,7 @@ from firebase_functions import https_fn
 
 import ana
 import dem
+import gusage
 
 initialize_app()
 
@@ -194,4 +195,16 @@ def telemetry_at(req: https_fn.CallableRequest) -> dict:
         raise https_fn.HttpsError(
             code=https_fn.FunctionsErrorCode.INTERNAL,
             message=f"Falha ao consultar a ANA: {e}",
+        )
+
+
+@https_fn.on_call(timeout_sec=60)
+def gmaps_usage(req: https_fn.CallableRequest) -> dict:
+    _require_auth(req)
+    try:
+        return gusage.monthly_usage()
+    except Exception as e:
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INTERNAL,
+            message=f"Falha ao consultar o Cloud Monitoring: {e}",
         )

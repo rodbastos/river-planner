@@ -125,14 +125,15 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   marcador comum na coordenada da foto (nota=título, obs=data/autor/licença/URL). O X em cada card
   oculta a foto (`hiddenImages` na store, persistido em `river-planner:hidden-images:v1`).
   As posições das fotos vão para o source `photos` no mapa (popup com thumbnail). Fechar o
-  painel sai do modo, como na telemetria. **Contador de custo Google**: doc
-  `api_usage/gmaps` no Firestore com dois campos por mês (`sYYYY_M` = searchNearby,
-  `mYYYY_M` = media/photos), incrementados atomicamente — `countGmaps` soma 1 search por
-  centro + 1 media por foto buscada (proxy dos loads de `<img>`, que não são observáveis)
-  + 1 media por lightbox aberto. Free tiers por SKU hardcoded em `store.ts`:
-  `GMAPS_SEARCH_LIMIT = 5000` (Nearby Search Pro) e `GMAPS_MEDIA_LIMIT = 1000`
+  painel sai do modo, como na telemetria. **Uso real da Places API**: callable
+  `gmaps_usage` (`functions/gusage.py`) lê o Cloud Monitoring
+  (`serviceruntime.googleapis.com/api/request_count`, `service=places.googleapis.com`
+  agrupado por `method`) — exige a API `monitoring.googleapis.com` ativa e
+  `roles/monitoring.viewer` na SA das functions. Free tiers por SKU hardcoded em
+  `store.ts`: `GMAPS_SEARCH_LIMIT = 5000` (Nearby Search Pro) e `GMAPS_MEDIA_LIMIT = 1000`
   (Place Details Photos) — ao atingir qualquer um, `fetchImages` pausa o Places
-  (só Commons) e a toolbar mostra os dois contadores com "pausado".
+  (só Commons) e a toolbar mostra os dois contadores com "pausado". Se a function
+  falhar, o uso fica `null` e o Places segue ativo (fail-open).
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
 - **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
   'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique

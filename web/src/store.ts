@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { httpsCallable } from 'firebase/functions';
-import { doc, getDoc, increment, setDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { lineString, point as tpoint } from '@turf/helpers';
 import distance from '@turf/distance';
 import { hydro, type Choice, type Candidate, type Queries } from './lib/hydro';
@@ -27,11 +27,6 @@ export const GMAPS_SEARCH_LIMIT = 5000;
 export const GMAPS_MEDIA_LIMIT = 1000;
 // Places busca num raio fixo e pequeno — o seletor do painel vale só pro Commons.
 const GMAPS_RADIUS_M = 250;
-const usageMonthKeys = () => {
-  const d = new Date();
-  const m = `${d.getFullYear()}_${d.getMonth() + 1}`;
-  return { search: `s${m}`, media: `m${m}` };
-};
 
 const ELEVATION_SOURCE_IDS: ElevationSource[] = ['COPERNICUS_GLO30', 'ALOS_AW3D30'];
 
@@ -230,7 +225,6 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setImageRadius: (m: number) => void;
   setImageWaypoint: (id: string | null) => void;
   loadGmapsUsage: () => Promise<void>;
-  countGmaps: (u: { search?: number; media?: number }) => void;
   setSidebarOpen: (v: boolean) => void;
   setRoute: (r: RouteData | null) => void;
   setPutIn: (v: LonLat | null) => void;
@@ -476,24 +470,13 @@ export const useStore = create<AppState>((set, get) => ({
   setImageRadius: (v) => set({ imageRadius: v }),
   setImageWaypoint: (id) => set({ imageWaypointId: id }),
   loadGmapsUsage: async () => {
-    if (!db) return;
+    if (!fns) return;
     try {
-      const snap = await getDoc(doc(db, 'api_usage', 'gmaps'));
-      const k = usageMonthKeys();
-      const d = snap.exists() ? snap.data() : {};
-      set({ gmapsUsage: { search: d[k.search] ?? 0, media: d[k.media] ?? 0 } });
-    } catch { /* Sem acesso (regras/offline) — não bloqueia. */ }
-  },
-  countGmaps: ({ search = 0, media = 0 }) => {
-    if (search <= 0 && media <= 0) return;
-    const u = get().gmapsUsage ?? { search: 0, media: 0 };
-    set({ gmapsUsage: { search: u.search + search, media: u.media + media } });
-    if (!db) return;
-    const k = usageMonthKeys();
-    void setDoc(doc(db, 'api_usage', 'gmaps'), {
-      ...(search > 0 && { [k.search]: increment(search) }),
-      ...(media > 0 && { [k.media]: increment(media) }),
-    }, { merge: true }).catch(() => {});
+      const call = httpsCallable<unknown, { search?: number; media?: number }>(
+        fns, 'gmaps_usage');
+      const { data } = await call({});
+      set({ gmapsUsage: { search: data.search ?? 0, media: data.media ?? 0 } });
+    } catch { /* Function/Monitoring indisponível — não bloqueia. */ }
   },
   fetchImages: async (force = false) => {
     const { waypoints, putIn, takeOut, imageRadius } = get();
@@ -523,8 +506,6 @@ export const useStore = create<AppState>((set, get) => ({
         if (gOk && !gPhotos) {
           gPhotos = await searchPlacesPhotos(c.point, GMAPS_RADIUS_M)
             .catch(e => { gDenied ||= /inválid/.test((e as Error).message); return [] as GeoPhoto[]; });
-          // 1 searchNearby + cada foto ≈ 1 media call no render.
-          get().countGmaps({ search: 1, media: gPhotos.length });
           gmapsCache.set(`${c.point[0]},${c.point[1]}`, gPhotos);
         }
         let commons = !force && commonsCache.get(key);
