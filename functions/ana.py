@@ -9,6 +9,7 @@ intervalos DIAS_2…DIAS_30).
 
 import json
 import math
+import os
 import time
 import urllib.parse
 import urllib.request
@@ -17,11 +18,9 @@ from firebase_functions import params
 
 BASE = "https://www.ana.gov.br/hidrowebservice/EstacoesTelemetricas"
 
-ANA_ID = params.StringParam(
-    "ANA_ID",
-    default="04274410000181",
-    description="Identificador (CPF/CNPJ) de acesso à API HidroWebService da ANA.",
-)
+# Identificador (CPF/CNPJ) de acesso à API HidroWebService — só o usuário, não é
+# segredo; pode ser sobrescrito via env var ANA_ID.
+ANA_ID = os.environ.get("ANA_ID") or "04274410000181"
 ANA_SENHA = params.SecretParam(
     "ANA_SENHA",
     description="Senha de acesso à API HidroWebService da ANA.",
@@ -73,7 +72,7 @@ def _refresh_token() -> str:
     global _cached_token, _token_exp
     req = urllib.request.Request(
         f"{BASE}/OAUth/v1",
-        headers={"Identificador": ANA_ID.value, "Senha": ANA_SENHA.value},
+        headers={"Identificador": ANA_ID, "Senha": ANA_SENHA.value},
     )
     with urllib.request.urlopen(req, timeout=30) as res:
         data = json.loads(res.read())
