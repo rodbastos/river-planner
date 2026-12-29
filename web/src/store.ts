@@ -203,6 +203,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
   hiddenBridges: Set<string>;
   /** Status do último upload de fotos ('Importando…' ou resultado); null = ocioso. */
   photoImport: string | null;
+  /** Foto aberta no lightbox (clique no grid do painel ou no popup do marcador). */
+  photoView: GeoPhoto | null;
   /** Chamadas Google no mês (Firestore api_usage/gmaps); null = não carregado. */
   gmapsUsage: { search: number; media: number } | null;
   sidebarOpen: boolean;
@@ -237,6 +239,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   fetchTelemetryAt: (code: string, day: string) =>
     Promise<{ date: string | null; cota: number | null; vazao: number | null } | null>;
   fetchImages: (force?: boolean) => Promise<void>;
+  setPhotoView: (p: GeoPhoto | null) => void;
   importPhotos: (files: File[]) => Promise<void>;
   /** Foto anexada a um marcador: georreferenciada pela coordenada dele. */
   uploadWaypointPhoto: (w: Waypoint, file: File) => Promise<boolean>;
@@ -326,6 +329,7 @@ export const useStore = create<AppState>((set, get) => ({
   imageWaypointId: null,
   imageSource: null,
   photoImport: null,
+  photoView: null,
   hiddenImages: loadHiddenSet(HIDDEN_KEY),
   hiddenBridges: loadHiddenSet(HIDDEN_BRIDGES_KEY),
   gmapsUsage: null,
@@ -524,6 +528,7 @@ export const useStore = create<AppState>((set, get) => ({
   setImageRadius: (v) => set({ imageRadius: v }),
   setImageWaypoint: (id) => set({ imageWaypointId: id }),
   setImageSource: (v) => set({ imageSource: v }),
+  setPhotoView: (p) => set({ photoView: p }),
   loadGmapsUsage: async () => {
     if (!fns) return;
     try {

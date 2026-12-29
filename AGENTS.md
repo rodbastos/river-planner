@@ -155,7 +155,11 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   e raio (500 m–10 km), lightbox com "Ver no mapa"/link pro Commons e botão que cria um
   marcador comum na coordenada da foto (nota=título, obs=data/autor/licença/URL). O X em cada card
   oculta a foto (`hiddenImages` na store, persistido em `river-planner:hidden-images:v1`).
-  As posições das fotos vão para o source `photos` no mapa (popup com thumbnail). Fechar o
+  As posições das fotos vão para o source `photos` no mapa (popup com thumbnail) — exceto as
+  ligadas a um marcador (`wpid` a <15 m do ponto), que só aparecem como thumbnails no popup do
+  marcador (dedupe). O lightbox é global (`photoView` na store, `PhotoLightbox` montado no App):
+  abre pelo grid do painel ou pelo clique no thumbnail do popup do marcador; sem o painel aberto
+  o popup consulta `user_photos` num raio de 100 m. Fechar o
   painel sai do modo, como na telemetria. **Uso real da Places API**: callable
   `gmaps_usage` (`functions/gusage.py`) lê o Cloud Monitoring
   (`serviceruntime.googleapis.com/api/request_count`, `service=places.googleapis.com`

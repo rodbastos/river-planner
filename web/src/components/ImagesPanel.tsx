@@ -8,6 +8,24 @@ import { flickrEnabled } from '../lib/flickr';
 import { thumbAt } from '../lib/commons';
 import { WAYPOINT_DEFAULT_COLOR, type GeoPhoto } from '../types';
 
+function useUid() {
+  const [uid, setUid] = useState<string | null>(null);
+  useEffect(() =>
+    auth ? onAuthStateChanged(auth, u => setUid(u && !u.isAnonymous ? u.uid : null))
+      : undefined, []);
+  return uid;
+}
+
+function markerMap(putIn: GeoPhoto['point'] | null, waypoints: { id: string; note: string; color?: string }[], takeOut: GeoPhoto['point'] | null) {
+  const markers = new Map<string, { label: string; color: string }>();
+  // Mesmas cores dos pontos no mapa.
+  if (putIn) markers.set('putin', { label: 'Put-in', color: '#52e2c0' });
+  waypoints.forEach((w, i) => markers.set(w.id,
+    { label: w.note || `Marcador ${i + 1}`, color: w.color ?? WAYPOINT_DEFAULT_COLOR }));
+  if (takeOut) markers.set('takeout', { label: 'Take-out', color: '#ffbc71' });
+  return markers;
+}
+
 const RADII = [[500, '500 m'], [1000, '1 km'], [2000, '2 km'], [5000, '5 km'], [10000, '10 km']] as const;
 const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
 const distLabel = (m: number) => m >= 950 ? `${fmt(m / 1000)} km` : `${Math.round(m)} m`;
@@ -27,31 +45,13 @@ export default function ImagesPanel() {
   const source = useStore(s => s.imageSource);
   const usage = useStore(s => s.gmapsUsage);
   const importing = useStore(s => s.photoImport);
-  const [sel, setSel] = useState<GeoPhoto | null>(null);
-  const [uid, setUid] = useState<string | null>(null);
+  const uid = useUid();
   const fileRef = useRef<HTMLInputElement>(null);
   const st = useStore.getState;
 
-  useEffect(() =>
-    auth ? onAuthStateChanged(auth, u => setUid(u && !u.isAnonymous ? u.uid : null))
-      : undefined, []);
-
-  useEffect(() => {
-    if (!sel) return;
-    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setSel(null); };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
-  }, [sel]);
-
-  const markers = new Map<string, { label: string; color: string }>();
-  // Mesmas cores dos pontos no mapa.
-  if (putIn) markers.set('putin', { label: 'Put-in', color: '#52e2c0' });
-  waypoints.forEach((w, i) => markers.set(w.id,
-    { label: w.note || `Marcador ${i + 1}`, color: w.color ?? WAYPOINT_DEFAULT_COLOR }));
-  if (takeOut) markers.set('takeout', { label: 'Take-out', color: '#ffbc71' });
+  const markers = markerMap(putIn, waypoints, takeOut);
   const photos = (images ?? []).filter(p => !filter || p.wpid === filter);
   const visible = photos.filter(p => !source || p.source === source);
-  const selMarker = sel?.wpid ? markers.get(sel.wpid) : undefined;
 
   return <>
     <div className="chart-tools">
@@ -102,7 +102,7 @@ export default function ImagesPanel() {
           const m = p.wpid ? markers.get(p.wpid) : undefined;
           return <div key={p.id} className="img-card">
             <button className="img-open" title={`${p.name} · ${m?.label ?? ''}`}
-              onClick={() => setSel(p)}>
+              onClick={() => st().setPhotoView(p)}>
               <img src={p.thumb} alt={p.name} loading="lazy" />
               <span>{p.name}</span>
               {p.date && <em className="img-date">{fmtDate(p.date)}</em>}
@@ -118,7 +118,31 @@ export default function ImagesPanel() {
         de {distLabel(radius)} dos pontos. Tente ampliar o raio.
       </p>}
     </div>
-    {sel && <div className="lightbox" onClick={() => setSel(null)}>
+  </>;
+}
+
+/** Lightbox da foto: montado no App — abre pelo grid do painel ou pelo popup do marcador. */
+export function PhotoLightbox() {
+  const sel = useStore(s => s.photoView);
+  const waypoints = useStore(s => s.waypoints);
+  const putIn = useStore(s => s.putIn);
+  const takeOut = useStore(s => s.takeOut);
+  const uid = useUid();
+  const st = useStore.getState;
+
+  useEffect(() => {
+    if (!sel) return;
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') st().setPhotoView(null); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [sel]);
+
+  if (!sel) return null;
+  const markers = markerMap(putIn, waypoints, takeOut);
+  const selMarker = sel.wpid ? markers.get(sel.wpid) : undefined;
+  const setSel = st().setPhotoView;
+
+  return <div className="lightbox" onClick={() => setSel(null)}>
       <figure onClick={e => e.stopPropagation()}>
         <img src={sel.source === 'commons' ? thumbAt(sel.thumb, 1280) : sel.url}
           alt={sel.name} />
@@ -151,6 +175,5 @@ export default function ImagesPanel() {
           </div>
         </figcaption>
       </figure>
-    </div>}
-  </>;
+    </div>;
 }

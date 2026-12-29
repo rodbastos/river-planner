@@ -145,6 +145,10 @@ dl > div:first-child dd { color: var(--river); }
   display: inline-flex; align-items: center; margin-top: 8px; font-size: 12px;
   color: var(--ink); text-decoration: none; min-height: 30px;
 }
+.marker-pop .pop-photos { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.marker-pop .pop-photos img {
+  display: block; max-width: 108px; max-height: 76px; border-radius: 6px;
+}
 .marker-pop.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--surface); }
 .marker-pop.maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--surface); }
 .marker-pop.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--surface); }

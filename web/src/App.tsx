@@ -5,7 +5,7 @@ import TopBar from './components/TopBar';
 import SidePanel from './components/SidePanel';
 import MapView from './components/MapView';
 import ChartPanel from './components/ChartPanel';
-import ImagesPanel from './components/ImagesPanel';
+import ImagesPanel, { PhotoLightbox } from './components/ImagesPanel';
 
 export default function App() {
   const mapRef = useRef<Map | null>(null);
@@ -29,6 +29,7 @@ export default function App() {
             : (profile || telemetryPanel) && <div className="chart"><ChartPanel /></div>)}
         </div>
       </div>
+      <PhotoLightbox />
     </div>
   );
 }

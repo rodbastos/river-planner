@@ -8,7 +8,8 @@ import { esriCaptureDate, getProvider, listProviders } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
 import { searchBridges } from '../lib/bridges';
-import type { LonLat, TelemetryStation } from '../types';
+import { searchUserPhotos } from '../lib/userphotos';
+import type { GeoPhoto, LonLat, TelemetryStation, Waypoint } from '../types';
 import type { Feature, Point } from 'geojson';
 
 const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
@@ -161,6 +162,21 @@ function popupBody(text: string, point: LonLat) {
   return box;
 }
 
+// Fotos na coordenada do marcador (<15 m): primeiro as já carregadas no painel;
+// sem painel aberto, consulta direta às fotos de usuários num raio pequeno.
+async function waypointPhotos(w: Waypoint): Promise<GeoPhoto[]> {
+  const st = useStore.getState();
+  const near = (p: GeoPhoto) => p.wpid === w.id && p.dist < 15;
+  const loaded = st.images?.filter(near);
+  if (loaded?.length) return loaded;
+  if (st.images) return [];
+  try {
+    return (await searchUserPhotos(w.point, 100)).filter(p => p.dist < 15);
+  } catch {
+    return [];
+  }
+}
+
 export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<maplibregl.Map | null> }) {
   const ref = useRef<HTMLDivElement>(null);
   const route = useStore((s) => s.route);
@@ -265,9 +281,13 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       const st = useStore.getState();
       const feats: Feature[] = [];
       if (st.chartMode === 'images' && st.chartOpen && st.images) {
+        const wids = new Set(st.waypoints.map(w => w.id));
         for (const p of st.images) {
           if (st.imageWaypointId && p.wpid !== st.imageWaypointId) continue;
           if (st.imageSource && p.source !== st.imageSource) continue;
+          // Foto na coordenada de um marcador: sem ponto próprio — o thumbnail
+          // aparece no popup do marcador em vez de um dot sobreposto.
+          if (p.wpid && wids.has(p.wpid) && p.dist < 15) continue;
           const wlabel = p.wpid === 'putin' ? 'Put-in'
             : p.wpid === 'takeout' ? 'Take-out'
             : st.waypoints.find(w => w.id === p.wpid)?.note ?? '';
@@ -347,11 +367,37 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       const hit = map.getLayer('points') && map.queryRenderedFeatures(e.point, { layers: ['points'] })
         .find(f => f.properties?.role === 'waypoint');
       const w = hit && st.waypoints.find(x => x.id === hit.properties?.wpid);
-      if (w) new maplibregl.Popup({ closeButton: false, className: 'marker-pop', offset: 14, maxWidth: '260px' })
-        .setLngLat(w.point).setDOMContent(
-          popupBody([w.note, w.obs].filter(Boolean).join('\n') || 'Marcador sem observação',
-            w.point))
-        .addTo(map);
+      if (w) {
+        const body = popupBody(
+          [w.note, w.obs].filter(Boolean).join('\n') || 'Marcador sem observação', w.point);
+        const pop = new maplibregl.Popup({ closeButton: false, className: 'marker-pop', offset: 14, maxWidth: '260px' })
+          .setLngLat(w.point).setDOMContent(body).addTo(map);
+        void waypointPhotos(w).then(photos => {
+          if (!photos.length || !pop.isOpen()) return;
+          const row = document.createElement('div');
+          row.className = 'pop-photos';
+          for (const p of photos) {
+            const a = document.createElement('a');
+            a.href = p.page;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            // Clique abre o lightbox (igual ao painel); Ctrl/middle-click segue o link.
+            a.onclick = e => {
+              if (e.ctrlKey || e.metaKey || e.button === 1) return;
+              e.preventDefault();
+              useStore.getState().setPhotoView(p);
+              pop.remove();
+            };
+            const img = document.createElement('img');
+            img.src = p.thumb;
+            img.alt = p.name;
+            img.loading = 'lazy';
+            a.append(img);
+            row.append(a);
+          }
+          body.prepend(row);
+        });
+      }
     });
     const readout = ({ lat, lng }: maplibregl.LngLat) => {
       if (coords.current) coords.current.textContent = `${Math.abs(lat).toFixed(5)}° ${lat < 0 ? 'S' : 'N'}   ${Math.abs(lng).toFixed(5)}° ${lng < 0 ? 'O' : 'L'}`;
