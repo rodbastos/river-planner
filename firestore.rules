@@ -15,5 +15,13 @@ service cloud.firestore {
     match /telemetry_cache/{doc=**} {
       allow read: if signedIn();
     }
+    // Fotos públicas dos usuários: qualquer autenticado lê; dono cria/apaga.
+    match /user_photos/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.auth.uid == request.resource.data.ownerId;
+      allow delete: if signedIn()
+        && request.auth.uid == resource.data.ownerId;
+    }
   }
 }

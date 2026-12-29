@@ -5,7 +5,7 @@ import { lineString, point as tpoint } from '@turf/helpers';
 import distance from '@turf/distance';
 import { hydro, type Choice, type Candidate, type Queries } from './lib/hydro';
 import type { Feature, LineString } from 'geojson';
-import { db, fns } from './lib/firebase';
+import { auth, db, fns } from './lib/firebase';
 import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
@@ -13,6 +13,7 @@ import { searchCommonsImages } from './lib/commons';
 import { searchPlacesPhotos, gmapsEnabled } from './lib/gmaps';
 import { searchInatPhotos } from './lib/inat';
 import { searchFlickrPhotos, flickrEnabled } from './lib/flickr';
+import { deleteUserPhoto, importUserPhotos, searchUserPhotos } from './lib/userphotos';
 import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
   SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
@@ -192,6 +193,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
   imageSource: GeoPhoto['source'] | null;
   /** Fotos ocultadas pelo usuário (ids), persistidas em localStorage. */
   hiddenImages: Set<string>;
+  /** Status do último upload de fotos ('Importando…' ou resultado); null = ocioso. */
+  photoImport: string | null;
   /** Chamadas Google no mês (Firestore api_usage/gmaps); null = não carregado. */
   gmapsUsage: { search: number; media: number } | null;
   sidebarOpen: boolean;
@@ -226,6 +229,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
   fetchTelemetryAt: (code: string, day: string) =>
     Promise<{ date: string | null; cota: number | null; vazao: number | null } | null>;
   fetchImages: (force?: boolean) => Promise<void>;
+  importPhotos: (files: File[]) => Promise<void>;
+  deletePhoto: (p: GeoPhoto) => Promise<void>;
   setImageRadius: (m: number) => void;
   setImageWaypoint: (id: string | null) => void;
   setImageSource: (s: GeoPhoto['source'] | null) => void;
@@ -256,6 +261,7 @@ const commonsCache = new Map<string, GeoPhoto[]>();
 // Mesma chave do Commons (coordenada+raio) — iNaturalist e Flickr usam o raio do seletor.
 const inatCache = new Map<string, GeoPhoto[]>();
 const flickrCache = new Map<string, GeoPhoto[]>();
+const userPhotosCache = new Map<string, GeoPhoto[]>();
 // Google separado: chave sem raio (GMAPS_RADIUS_M é fixo) — trocar o raio do
 // seletor refaz só a busca do Commons, não gasta a cota do Places.
 const gmapsCache = new Map<string, GeoPhoto[]>();
@@ -301,6 +307,7 @@ export const useStore = create<AppState>((set, get) => ({
   imageRadius: 5000,
   imageWaypointId: null,
   imageSource: null,
+  photoImport: null,
   hiddenImages: loadHidden(),
   gmapsUsage: null,
   ...bootLayers,
@@ -508,10 +515,12 @@ export const useStore = create<AppState>((set, get) => ({
     const gBlocked = gmapsEnabled && u != null &&
       (u.search >= GMAPS_SEARCH_LIMIT || u.media >= GMAPS_MEDIA_LIMIT);
     const gOk = gmapsEnabled && !gBlocked;
-    let failed = 0, gDenied = false, inatFailed = false, fDenied = false, flickrFailed = false;
+    let failed = 0, gDenied = false, inatFailed = false, fDenied = false,
+      flickrFailed = false, userFailed = false;
     const lists = await Promise.all(centers.map(async (c) => {
       const key = `${c.point[0]},${c.point[1]}|${imageRadius}`;
-      // iNaturalist e Flickr em paralelo com catch próprio — falha da API não derruba o ponto.
+      // iNaturalist, Flickr e fotos de usuários em paralelo com catch próprio —
+      // falha de uma fonte não derruba o ponto.
       const cached = !force && inatCache.get(key);
       const inatP = cached
         ? Promise.resolve(cached)
@@ -529,6 +538,12 @@ export const useStore = create<AppState>((set, get) => ({
                 if (/inválid/.test((e as Error).message)) fDenied = true; else flickrFailed = true;
                 return [] as GeoPhoto[];
               });
+      const uCached = !force && userPhotosCache.get(key);
+      const userP = uCached
+        ? Promise.resolve(uCached)
+        : searchUserPhotos(c.point, imageRadius)
+            .then(r => { userPhotosCache.set(key, r); return r; })
+            .catch(() => { userFailed = true; return [] as GeoPhoto[]; });
       try {
         let gPhotos = gOk && !force ? gmapsCache.get(`${c.point[0]},${c.point[1]}`) : undefined;
         if (gOk && !gPhotos) {
@@ -541,8 +556,9 @@ export const useStore = create<AppState>((set, get) => ({
           commons = await searchCommonsImages(c.point, imageRadius);
           commonsCache.set(key, commons);
         }
-        return [...(gPhotos ?? []), ...commons, ...await inatP, ...await flickrP];
-      } catch { failed++; return [...await inatP, ...await flickrP]; }
+        return [...(gPhotos ?? []), ...commons,
+          ...await inatP, ...await flickrP, ...await userP];
+      } catch { failed++; return [...await inatP, ...await flickrP, ...await userP]; }
     }));
     if (id !== imagesReq) return;
     const seen = new Set<string>();
@@ -569,7 +585,39 @@ export const useStore = create<AppState>((set, get) => ({
         inatFailed ? 'iNaturalist sem resposta.' : null,
         fDenied ? 'Flickr: verifique VITE_FLICKR_API_KEY.' : null,
         flickrFailed ? 'Flickr sem resposta.' : null,
+        userFailed ? 'Fotos de usuários sem resposta.' : null,
       ].filter(Boolean).join(' ') || null });
+  },
+  importPhotos: async (files) => {
+    const u = auth?.currentUser;
+    if (!u || u.isAnonymous) {
+      set({ photoImport: 'Entre com o Google para enviar fotos.' });
+      return;
+    }
+    set({ photoImport: 'Importando fotos…' });
+    try {
+      const { added, skipped } = await importUserPhotos(files,
+        { uid: u.uid, name: u.displayName ?? undefined },
+        (done, total) => set({ photoImport: `Importando fotos… ${done}/${total}` }));
+      userPhotosCache.clear();
+      set({ photoImport: `${added} ${added === 1 ? 'foto adicionada' : 'fotos adicionadas'}` +
+        (skipped ? ` · ${skipped} ${skipped === 1 ? 'ignorada' : 'ignoradas'} (sem GPS ou formato)` : '') });
+      if (added && get().images) void get().fetchImages(true);
+    } catch (e) {
+      set({ photoImport: `Falha no envio: ${(e as Error).message}` });
+    }
+    setTimeout(() => { if (!get().photoImport?.startsWith('Importando')) set({ photoImport: null }); }, 10_000);
+  },
+  deletePhoto: async (p) => {
+    const u = auth?.currentUser;
+    if (!u || p.source !== 'user' || p.ownerId !== u.uid) return;
+    try {
+      await deleteUserPhoto(p);
+      userPhotosCache.clear();
+      set({ images: get().images?.filter(x => x.id !== p.id) ?? null });
+    } catch (e) {
+      set({ photoImport: `Falha ao apagar: ${(e as Error).message}` });
+    }
   },
   flyTo: (point) => set({ mapTarget: { point, seq: (get().mapTarget?.seq ?? 0) + 1 } }),
   findRivers: async () => {

@@ -146,6 +146,18 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   Monitoring atrasa ~1-4 min — ao atingir qualquer um, `fetchImages` pausa o Places
   (só Commons) e a toolbar mostra os dois contadores com "pausado". Se a function
   falhar, o uso fica `null` e o Places segue ativo (fail-open).
+  **Fotos de usuários** (source `user`, id `user:<docid>`, públicas para todos os
+  autenticados): botão de upload na toolbar aceita `.zip` e/ou JPEGs soltos →
+  `lib/userphotos.ts/importUserPhotos` descompacta com `fflate`, lê o GPS do EXIF
+  com `exifr` (sem GPS, HEIC ou >20 MB nem sobe pro Storage), gera thumb 480 px
+  via canvas respeitando `imageOrientation: 'from-image'` e grava
+  `user-photos/{uid}/{docid}{,_thumb}.jpg` (regras em `storage.rules`: leitura
+  autenticada, escrita só na própria pasta) + doc em `user_photos` (`firestore.rules`:
+  read autenticado, create/delete só o dono — `ownerId`). A busca
+  (`searchUserPhotos`) faz range query por `lat` no Firestore e filtra lng/distância
+  no cliente, usando o mesmo raio do seletor. `deletePhoto` (lixeira no lightbox,
+  só nas próprias) apaga doc + arquivos; status do envio aparece na toolbar
+  (`photoImport`).
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
 - **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
   'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique

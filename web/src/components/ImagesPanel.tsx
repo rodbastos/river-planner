@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
-import { ChevronDown, ExternalLink, LocateFixed, MapPinPlus, RefreshCw, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { ChevronDown, ExternalLink, ImagePlus, LocateFixed, MapPinPlus, RefreshCw, Trash2, X } from 'lucide-react';
 import { useStore, GMAPS_SEARCH_LIMIT, GMAPS_MEDIA_LIMIT } from '../store';
+import { auth } from '../lib/firebase';
 import { gmapsEnabled } from '../lib/gmaps';
 import { flickrEnabled } from '../lib/flickr';
 import { thumbAt } from '../lib/commons';
@@ -24,8 +26,15 @@ export default function ImagesPanel() {
   const filter = useStore(s => s.imageWaypointId);
   const source = useStore(s => s.imageSource);
   const usage = useStore(s => s.gmapsUsage);
+  const importing = useStore(s => s.photoImport);
   const [sel, setSel] = useState<GeoPhoto | null>(null);
+  const [uid, setUid] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const st = useStore.getState;
+
+  useEffect(() =>
+    auth ? onAuthStateChanged(auth, u => setUid(u && !u.isAnonymous ? u.uid : null))
+      : undefined, []);
 
   useEffect(() => {
     if (!sel) return;
@@ -61,6 +70,7 @@ export default function ImagesPanel() {
         <option value="inat">iNaturalist</option>
         {flickrEnabled && <option value="flickr">Flickr</option>}
         {gmapsEnabled && <option value="places">Google Maps</option>}
+        <option value="user">Usuários</option>
       </select>
       <select aria-label="Raio de busca" value={radius}
         onChange={e => st().setImageRadius(Number(e.target.value))}>
@@ -68,8 +78,19 @@ export default function ImagesPanel() {
       </select>
       <button className="icon" title="Buscar novamente" disabled={loading}
         onClick={() => st().fetchImages(true)}><RefreshCw /></button>
-      <span>{loading ? 'Buscando fotos…'
-        : error ?? (images ? `${visible.length} ${visible.length === 1 ? 'foto' : 'fotos'} · Commons ${photos.filter(p => p.source === 'commons').length} · iNat ${photos.filter(p => p.source === 'inat').length} · Flickr ${photos.filter(p => p.source === 'flickr').length} · Google ${photos.filter(p => p.source === 'places').length}` : '')
+      <input ref={fileRef} type="file" multiple hidden
+        accept=".zip,image/jpeg" aria-label="Arquivos de fotos"
+        onChange={e => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = '';
+          if (files.length) void st().importPhotos(files);
+        }} />
+      <button className="icon" disabled={!uid || !!importing?.startsWith('Importando')}
+        title={uid ? 'Enviar .zip ou fotos com GPS no EXIF (públicas para todos)'
+          : 'Entre com o Google para enviar fotos'}
+        onClick={() => fileRef.current?.click()}><ImagePlus /></button>
+      <span>{importing ?? (loading ? 'Buscando fotos…'
+        : error ?? (images ? `${visible.length} ${visible.length === 1 ? 'foto' : 'fotos'} · Commons ${photos.filter(p => p.source === 'commons').length} · iNat ${photos.filter(p => p.source === 'inat').length} · Flickr ${photos.filter(p => p.source === 'flickr').length} · Google ${photos.filter(p => p.source === 'places').length} · Usuários ${photos.filter(p => p.source === 'user').length}` : ''))
         }{gmapsEnabled && usage != null &&
           ` · Google ${usage.search >= GMAPS_SEARCH_LIMIT || usage.media >= GMAPS_MEDIA_LIMIT ? 'pausado ' : ''}${usage.search}/${GMAPS_SEARCH_LIMIT} buscas · ${usage.media}/${GMAPS_MEDIA_LIMIT} fotos`}</span>
       <button className="icon ml-auto" title="Recolher"
@@ -121,7 +142,11 @@ export default function ImagesPanel() {
             <a className="btn" href={sel.page} target="_blank" rel="noopener noreferrer">
               <ExternalLink />{sel.source === 'commons' ? 'Wikimedia Commons'
                 : sel.source === 'inat' ? 'iNaturalist'
-                : sel.source === 'flickr' ? 'Flickr' : 'Google Maps'}</a>
+                : sel.source === 'flickr' ? 'Flickr'
+                : sel.source === 'user' ? 'Abrir foto' : 'Google Maps'}</a>
+            {sel.source === 'user' && sel.ownerId === uid &&
+              <button className="icon" title="Apagar minha foto"
+                onClick={() => { void st().deletePhoto(sel); setSel(null); }}><Trash2 /></button>}
             <button className="icon" title="Fechar" onClick={() => setSel(null)}><X /></button>
           </div>
         </figcaption>
