@@ -129,8 +129,8 @@ dl > div:first-child dd { color: var(--river); }
   border-radius: 50%; border: 2px solid transparent;
 }
 .marker-colors .swatch[aria-pressed=true] { border-color: #fff; box-shadow: 0 0 0 2px var(--surface); }
-.marker-actions { display: flex; gap: 8px; }
-.marker-actions .btn { flex: 1; font-size: 12px; }
+.marker-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.marker-actions .btn { flex: 1 1 calc(50% - 4px); font-size: 12px; white-space: nowrap; }
 .marker-pois { display: flex; flex-wrap: wrap; gap: 6px; }
 .marker-pois .poi {
   padding: 2px 10px; min-height: 0; font-size: 12px; font-weight: 600;

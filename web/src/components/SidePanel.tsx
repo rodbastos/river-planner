@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useStore } from '../store';
 import { parseCoordinates } from '../lib/geoparse';
-import { ChartNoAxesCombined, Check, ChevronDown, Crosshair, Flag, LocateFixed, MapPin, Tag, Trash2, Waves, X } from 'lucide-react';
+import { ChartNoAxesCombined, Check, ChevronDown, Crosshair, Flag, ImagePlus, LocateFixed, MapPin, Tag, Trash2, Waves, X } from 'lucide-react';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { point as tpoint } from '@turf/helpers';
 import type { Feature, LineString } from 'geojson';
@@ -56,7 +56,9 @@ export default function SidePanel() {
   const [pointsOpen, setPointsOpen] = useState(true);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [pois, setPois] = useState<Record<string, Poi[] | 'loading' | 'error' | 'empty'>>({});
-  const [links, setLinks] = useState<Record<string, string>>({});
+  const [uploads, setUploads] = useState<Record<string, 'loading' | 'ok' | 'error'>>({});
+  const photoFor = useRef<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const info = route?.line.properties?.bho6 as HydroInfo | undefined;
   const turn = info?.upstreamFromKm;
   const st = useStore.getState;
@@ -72,17 +74,6 @@ export default function SidePanel() {
     }
   }
 
-  async function importLink(w: Waypoint, url: string) {
-    setLinks(v => ({ ...v, [w.id]: 'loading' }));
-    try {
-      const n = await st().importLinkPhotos(w.id, url);
-      setLinks(v => ({ ...v, [w.id]:
-        n ? `${n} ${n === 1 ? 'foto adicionada' : 'fotos adicionadas'} — veja na galeria.` : 'Lugar sem fotos no Google.' }));
-    } catch (e) {
-      setLinks(v => ({ ...v, [w.id]: (e as Error).message || 'Falha ao importar.' }));
-    }
-  }
-
   function showMap() {
     if (window.matchMedia('(max-width: 760px)').matches) st().setSidebarOpen(false);
   }
@@ -93,6 +84,18 @@ export default function SidePanel() {
   const low = profile && turn != null ? elevAtKm(profile, Math.max(a, Math.min(b, turn))) : null;
 
   return <aside>
+    <input ref={fileInput} type="file" accept="image/jpeg,.jpg,.jpeg" hidden
+      onChange={async e => {
+        const file = e.target.files?.[0];
+        const id = photoFor.current;
+        e.target.value = '';
+        if (!file || !id) return;
+        const w = st().waypoints.find(x => x.id === id);
+        if (!w) return;
+        setUploads(v => ({ ...v, [id]: 'loading' }));
+        const ok = await st().uploadWaypointPhoto(w, file);
+        setUploads(v => ({ ...v, [id]: ok ? 'ok' : 'error' }));
+      }} />
     <div className="scroll">
       <RouteManager>
 
@@ -278,21 +281,6 @@ export default function SidePanel() {
                     <button className="icon confirm" title="Aplicar coordenadas"><Check /></button>
                   </div>
                 </form>
-                <form onSubmit={e => {
-                  e.preventDefault();
-                  const field = e.currentTarget.elements.namedItem('glink') as HTMLInputElement;
-                  const url = field.value.trim();
-                  if (url) void importLink(w, url);
-                }}>
-                  <div className="field">
-                    <input name="glink" aria-label="Link do Google Maps"
-                      placeholder="Link do Maps (maps.app.goo.gl…) — puxar fotos" />
-                    <button className="icon confirm" title="Importar fotos do link"
-                      disabled={links[w.id] === 'loading'}><Check /></button>
-                  </div>
-                </form>
-                {links[w.id] === 'loading' && <p>Importando fotos…</p>}
-                {links[w.id] && links[w.id] !== 'loading' && <p>{links[w.id]}</p>}
                 <textarea className="marker-obs" value={w.obs ?? ''} rows={2}
                   placeholder="Observações…" aria-label="Observações do marcador"
                   onChange={e => st().updateWaypoint(w.id, { obs: e.target.value })} />
@@ -308,9 +296,15 @@ export default function SidePanel() {
                   }}><LocateFixed />Ver no mapa</button>
                   <button type="button" className="btn" disabled={pois[w.id] === 'loading'}
                     onClick={() => void searchNames(w)}><Tag />Nomes · OSM</button>
+                  <button type="button" className="btn" disabled={uploads[w.id] === 'loading'}
+                    onClick={() => { photoFor.current = w.id; fileInput.current?.click(); }}>
+                    <ImagePlus />Foto</button>
                   <button type="button" className="btn" onClick={() => st().removeWaypoint(w.id)}>
                     <Trash2 />Excluir</button>
                 </div>
+                {uploads[w.id] === 'loading' && <p>Enviando foto…</p>}
+                {uploads[w.id] === 'ok' && <p>Foto enviada — aparece no painel de imagens.</p>}
+                {uploads[w.id] === 'error' && <p role="alert">Falha no envio (JPEG até 20 MB; login Google exigido).</p>}
                 {found === 'loading' && <p>Buscando nomes no OSM…</p>}
                 {found === 'error' && <p role="alert">OpenStreetMap indisponível.</p>}
                 {found === 'empty' && <p>Nada com nome a menos de 100 m.</p>}

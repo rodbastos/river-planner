@@ -178,16 +178,6 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   no cliente, usando o mesmo raio do seletor. `deletePhoto` (lixeira no lightbox,
   só nas próprias) apaga doc + arquivos; status do envio aparece na toolbar
   (`photoImport`).
-  **Fotos por link do Maps** (source `places`, id `g:<photo-name>`): campo no detalhe
-  do marcador aceita shortlink `maps.app.goo.gl`/`google.com/maps` → callable
-  `gmaps_resolve` (`main.py`, auth, sem API key — fetch server-side porque o redirect
-  é bloqueado por CORS no browser) devolve `lat/lng`, `placeId` (ChIJ ou
-  `query_place_id`) e `name` da URL final. `gmaps.ts/searchLinkPhotos`: com `placeId`
-  usa `GET /places/{id}` fieldMask `id,photos` — **SKU IDs Only, grátis e ilimitado**;
-  sem place_id (link com CID hex) cai em 1 Text Search por nome+coordenada (Pro);
-  pin solto sem lugar cai no `searchPlacesPhotos` (Nearby). Traz 1 foto (`photos[0]`,
-  a capa) → `linkPhotosCache` por wpid (reentra no merge de `fetchImages`, dedupe por
-  id) e o nome resolvido preenche o `note` se vazio.
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
 - **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
   'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique

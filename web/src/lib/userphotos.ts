@@ -22,6 +22,8 @@ interface UserPhotoDoc {
   lat: number;
   lng: number;
   takenAt?: string;
+  /** Marcador ao qual a foto foi anexada (upload pelo detalhe do waypoint). */
+  wpid?: string;
   thumb: string;
   url: string;
   path: string;
@@ -115,6 +117,43 @@ export async function importUserPhotos(
   }
   onProgress?.(items.length, items.length);
   return { added, skipped };
+}
+
+/** Sobe uma foto JPEG georreferenciada pelo ponto do marcador (sem GPS no EXIF). */
+export async function uploadUserPhotoAt(
+  point: LonLat, name: string, file: File,
+  user: { uid: string; name?: string }, wpid?: string,
+): Promise<void> {
+  if (!db || !storage) throw new Error('Firebase indisponível');
+  const store = storage;
+  // Storage só aceita image/jpeg — rejeita outros formatos de cara.
+  if (!isJpeg(file.name) && file.type !== 'image/jpeg') throw new Error('Apenas fotos JPEG');
+  if (file.size > MAX_PHOTO_BYTES) throw new Error('Foto acima de 20 MB');
+  const data = new Uint8Array(await file.arrayBuffer());
+  const meta = await exifr.parse(data).catch(() => undefined);
+  const taken = meta?.DateTimeOriginal ?? meta?.CreateDate;
+  const docRef = doc(collection(db, 'user_photos'));
+  const base = `user-photos/${user.uid}/${docRef.id}`;
+  const [thumb, snap] = await Promise.all([
+    makeThumb(data)
+      .then(b => uploadBytes(sref(store, `${base}_thumb.jpg`), b,
+        { contentType: 'image/jpeg' })),
+    uploadBytes(sref(store, `${base}.jpg`), data, { contentType: 'image/jpeg' }),
+  ]);
+  const [thumbUrl, url] = await Promise.all([
+    getDownloadURL(thumb.ref), getDownloadURL(snap.ref)]);
+  const docData: UserPhotoDoc = {
+    ownerId: user.uid,
+    ownerName: user.name,
+    name: name || file.name.replace(/\.[^.]+$/, ''),
+    lat: point[1],
+    lng: point[0],
+    ...(taken instanceof Date && !Number.isNaN(+taken)
+      ? { takenAt: taken.toISOString().slice(0, 10) } : {}),
+    ...(wpid ? { wpid } : {}),
+    thumb: thumbUrl, url, path: base,
+  };
+  await setDoc(docRef, { ...docData, createdAt: serverTimestamp() });
 }
 
 // 1° de latitude ≈ 111,3 km; longitude escala por cos(lat).

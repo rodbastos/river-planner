@@ -10,10 +10,10 @@ import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
 import { searchCommonsImages } from './lib/commons';
-import { searchPlacesPhotos, searchLinkPhotos, gmapsEnabled, type ResolvedLink } from './lib/gmaps';
+import { searchPlacesPhotos, gmapsEnabled } from './lib/gmaps';
 import { searchInatPhotos } from './lib/inat';
 import { searchFlickrPhotos, flickrEnabled } from './lib/flickr';
-import { deleteUserPhoto, importUserPhotos, searchUserPhotos } from './lib/userphotos';
+import { deleteUserPhoto, importUserPhotos, searchUserPhotos, uploadUserPhotoAt } from './lib/userphotos';
 import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
   straightKm, SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
 import type { BridgeCrossing } from './lib/bridges';
@@ -238,8 +238,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
     Promise<{ date: string | null; cota: number | null; vazao: number | null } | null>;
   fetchImages: (force?: boolean) => Promise<void>;
   importPhotos: (files: File[]) => Promise<void>;
-  /** Resolve um link do Google Maps e anexa as fotos do lugar ao marcador. */
-  importLinkPhotos: (wid: string, url: string) => Promise<number>;
+  /** Foto anexada a um marcador: georreferenciada pela coordenada dele. */
+  uploadWaypointPhoto: (w: Waypoint, file: File) => Promise<boolean>;
   deletePhoto: (p: GeoPhoto) => Promise<void>;
   setImageRadius: (m: number) => void;
   setImageWaypoint: (id: string | null) => void;
@@ -281,8 +281,6 @@ const userPhotosCache = new Map<string, GeoPhoto[]>();
 // Guarda a Promise in-flight: fetchImages concorrente compartilha a mesma
 // chamada em vez de disparar um segundo searchNearby.
 const gmapsCache = new Map<string, Promise<GeoPhoto[]>>();
-// Fotos importadas por link do Maps, por marcador — estáveis, nunca refeitas.
-const linkPhotosCache = new Map<string, GeoPhoto[]>();
 // ~11 m de precisão: re-snap/reimport do mesmo ponto reusa o cache.
 const gmapsKey = (p: LonLat) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
 // Perfis por provider para a mesma geometria — alternar a fonte não repete a consulta.
@@ -609,11 +607,9 @@ export const useStore = create<AppState>((set, get) => ({
       } catch { failed++; return [...await inatP, ...await flickrP, ...await userP]; }
     }));
     if (id !== imagesReq) return;
-      const seen = new Set<string>();
+    const seen = new Set<string>();
     const hidden = get().hiddenImages;
-    // Fotos de links do Maps: refetch do painel não as descarta nem duplica.
-    const linkExtras = centers.flatMap(c => linkPhotosCache.get(c.id) ?? []);
-    const merged = [...lists.flat(), ...linkExtras]
+    const merged = lists.flat()
       .filter(p => !seen.has(p.id) && !hidden.has(p.id) && seen.add(p.id));
     const order = new Map(centers.map((c, i) => [c.id, i]));
     // Cada foto fica atribuída ao ponto mais próximo dela.
@@ -638,40 +634,6 @@ export const useStore = create<AppState>((set, get) => ({
         userFailed ? 'Fotos de usuários sem resposta.' : null,
       ].filter(Boolean).join(' ') || null });
   },
-  importLinkPhotos: async (wid, url) => {
-    const w = get().waypoints.find(x => x.id === wid);
-    if (!w) throw new Error('Marcador não encontrado.');
-    if (!fns) throw new Error('Firebase não configurado.');
-    if (!gmapsEnabled) throw new Error('Google Places não configurado (VITE_GOOGLE_MAPS_API_KEY).');
-    const call = httpsCallable<{ url: string }, ResolvedLink>(
-      fns, 'gmaps_resolve', { timeout: 30_000 });
-    let resolved: ResolvedLink;
-    try {
-      resolved = (await call({ url })).data;
-    } catch (e) {
-      throw new Error((e as { code?: string }).code === 'functions/unauthenticated'
-        ? 'Entre com o Google para importar fotos.' : (e as Error).message);
-    }
-    if (get().gmapsUsage == null) await get().loadGmapsUsage();
-    const u = get().gmapsUsage;
-    if (u != null && (u.search >= GMAPS_SEARCH_LIMIT || u.media >= GMAPS_MEDIA_LIMIT)) {
-      throw new Error('Google Places pausado: limite mensal gratuito atingido.');
-    }
-    const photos = (await searchLinkPhotos(resolved, w.point)).map(p => ({ ...p, wpid: wid }));
-    linkPhotosCache.set(wid, photos);
-    if (!w.note && resolved.name) get().updateWaypoint(wid, { note: resolved.name });
-    const hidden = get().hiddenImages;
-    const seen = new Set(get().images?.map(p => p.id));
-    const extra = photos.filter(p => !seen.has(p.id) && !hidden.has(p.id));
-    set({
-      images: [...(get().images ?? []), ...extra],
-      photoImport: photos.length
-        ? `${photos.length} ${photos.length === 1 ? 'foto adicionada' : 'fotos adicionadas'} do link`
-        : 'Lugar sem fotos no Google.',
-    });
-    setTimeout(() => set({ photoImport: null }), 10_000);
-    return photos.length;
-  },
   importPhotos: async (files) => {
     const u = auth?.currentUser;
     if (!u || u.isAnonymous) {
@@ -693,6 +655,29 @@ export const useStore = create<AppState>((set, get) => ({
       set({ photoImport: `Falha no envio: ${(e as Error).message}` });
     }
     setTimeout(() => { if (!get().photoImport?.startsWith('Importando')) set({ photoImport: null }); }, 10_000);
+  },
+  uploadWaypointPhoto: async (w, file) => {
+    const u = auth?.currentUser;
+    if (!u || u.isAnonymous) {
+      set({ photoImport: 'Entre com o Google para enviar fotos.' });
+      return false;
+    }
+    set({ photoImport: 'Enviando foto…' });
+    try {
+      await uploadUserPhotoAt(w.point, w.note, file,
+        { uid: u.uid, name: u.displayName ?? undefined }, w.id);
+      userPhotosCache.clear();
+      set({ photoImport: 'Foto enviada.' });
+      // Rebusca só se o painel já tiver resultados — o cache vazio nem precisa.
+      if (get().images) void get().fetchImages();
+      setTimeout(() => {
+        if (get().photoImport === 'Foto enviada.') set({ photoImport: null });
+      }, 10_000);
+      return true;
+    } catch (e) {
+      set({ photoImport: `Falha no envio: ${(e as Error).message}` });
+      return false;
+    }
   },
   deletePhoto: async (p) => {
     const u = auth?.currentUser;
