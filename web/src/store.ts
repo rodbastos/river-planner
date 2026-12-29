@@ -10,12 +10,13 @@ import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
 import { searchCommonsImages } from './lib/commons';
-import { searchPlacesPhotos, gmapsEnabled } from './lib/gmaps';
+import { searchPlacesPhotos, searchLinkPhotos, gmapsEnabled, type ResolvedLink } from './lib/gmaps';
 import { searchInatPhotos } from './lib/inat';
 import { searchFlickrPhotos, flickrEnabled } from './lib/flickr';
 import { deleteUserPhoto, importUserPhotos, searchUserPhotos } from './lib/userphotos';
 import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
-  SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
+  straightKm, SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
+import type { BridgeCrossing } from './lib/bridges';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
 import type { BreakSide, ChartMode, ElevationProfile, ElevationSource, GeoPhoto, LonLat, RouteData, TelemetrySample, TelemetryStation, TelemetryStats, TrackImport, Waypoint } from './types';
 
@@ -23,6 +24,7 @@ const LAYER_KEY = 'river-planner:layers:v1';
 const VIEW_KEY = 'river-planner:view:v1';
 const SESSION_KEY = 'river-planner:session:v1';
 const HIDDEN_KEY = 'river-planner:hidden-images:v1';
+const HIDDEN_BRIDGES_KEY = 'river-planner:hidden-bridges:v1';
 export const SLOPE_WINDOWS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
 // Limites com margem sob os free tiers por SKU (5.000 e 1.000/mês) — o
 // Monitoring atrasa ~1-4 min, então pausar antes evita estourar pra área paga.
@@ -33,9 +35,9 @@ const GMAPS_RADIUS_M = 250;
 
 const ELEVATION_SOURCE_IDS: ElevationSource[] = ['COPERNICUS_GLO30', 'ALOS_AW3D30'];
 
-function loadHidden() {
+function loadHiddenSet(key: string) {
   try {
-    const v = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]');
+    const v = JSON.parse(localStorage.getItem(key) ?? '[]');
     return new Set<string>((Array.isArray(v) ? v : [])
       .filter(n => typeof n === 'string' || typeof n === 'number').map(String));
   } catch {
@@ -43,9 +45,9 @@ function loadHidden() {
   }
 }
 
-function saveHidden(hidden: Set<string>) {
+function saveHiddenSet(key: string, hidden: Set<string>) {
   try {
-    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden].slice(-300)));
+    localStorage.setItem(key, JSON.stringify([...hidden].slice(-300)));
   } catch { /* Keep the app usable when browser storage is blocked or full. */ }
 }
 
@@ -53,7 +55,7 @@ function loadLayers() {
   const defaults = {
     providerId: getProvider().id, rivers: false, showLabels: false,
     slopeLayer: false, slopeScale: 'absolute' as SlopeScale, slopeWindowKm: 5,
-    elevationSource: 'COPERNICUS_GLO30' as ElevationSource,
+    elevationSource: 'COPERNICUS_GLO30' as ElevationSource, markers: true,
   };
   try {
     const saved = JSON.parse(localStorage.getItem(LAYER_KEY) ?? '{}');
@@ -61,6 +63,8 @@ function loadLayers() {
       providerId: listProviders().find(p => p.id === saved.providerId)?.id ?? defaults.providerId,
       rivers: saved.rivers === true,
       showLabels: saved.showLabels === true,
+      // Default ligado — só desliga com preferência salva explícita.
+      markers: saved.markers !== false,
       slopeLayer: saved.slopeLayer === true,
       slopeScale: saved.slopeScale === 'relative' ? 'relative' as const : defaults.slopeScale,
       slopeWindowKm: SLOPE_WINDOWS.find(w => w === saved.slopeWindowKm) ?? defaults.slopeWindowKm,
@@ -127,7 +131,9 @@ function readSession(): SessionDoc | null {
           ? [{ id: w.id, point: [w.point[0], w.point[1]] as LonLat,
             note: typeof w.note === 'string' ? w.note : '',
             ...(typeof w.obs === 'string' ? { obs: w.obs } : {}),
-            ...(typeof w.color === 'string' ? { color: w.color } : {}) }]
+            ...(typeof w.color === 'string' ? { color: w.color } : {}),
+            ...(w.origin === 'bridge' ? { origin: 'bridge' as const } : {}),
+            ...(typeof w.ref === 'string' ? { ref: w.ref } : {}) }]
           : []) : [],
       name: typeof s.name === 'string' ? s.name : s.route.name ?? '',
       saved: s.saved?.id && s.saved?.ownerId
@@ -193,6 +199,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
   imageSource: GeoPhoto['source'] | null;
   /** Fotos ocultadas pelo usuário (ids), persistidas em localStorage. */
   hiddenImages: Set<string>;
+  /** Pontes ocultadas pelo usuário (ids das travessias), persistidas em localStorage. */
+  hiddenBridges: Set<string>;
   /** Status do último upload de fotos ('Importando…' ou resultado); null = ocioso. */
   photoImport: string | null;
   /** Chamadas Google no mês (Firestore api_usage/gmaps); null = não carregado. */
@@ -230,6 +238,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
     Promise<{ date: string | null; cota: number | null; vazao: number | null } | null>;
   fetchImages: (force?: boolean) => Promise<void>;
   importPhotos: (files: File[]) => Promise<void>;
+  /** Resolve um link do Google Maps e anexa as fotos do lugar ao marcador. */
+  importLinkPhotos: (wid: string, url: string) => Promise<number>;
   deletePhoto: (p: GeoPhoto) => Promise<void>;
   setImageRadius: (m: number) => void;
   setImageWaypoint: (id: string | null) => void;
@@ -240,7 +250,11 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setPutIn: (v: LonLat | null) => void;
   setTakeOut: (v: LonLat | null) => void;
   addWaypoint: (point: LonLat, init?: { note?: string; obs?: string; color?: string }) => void;
+  /** Converte travessias detectadas em marcadores (`origin: 'bridge'`), pulando
+   *  refs já existentes, ocultadas ou muito próximas de marcadores do usuário. */
+  addBridges: (crossings: BridgeCrossing[]) => void;
   hideImage: (id: string) => void;
+  hideBridge: (id: string) => void;
   updateWaypoint: (id: string, patch: Partial<Omit<Waypoint, 'id'>>) => void;
   removeWaypoint: (id: string) => void;
   flyTo: (point: LonLat) => void;
@@ -267,6 +281,8 @@ const userPhotosCache = new Map<string, GeoPhoto[]>();
 // Guarda a Promise in-flight: fetchImages concorrente compartilha a mesma
 // chamada em vez de disparar um segundo searchNearby.
 const gmapsCache = new Map<string, Promise<GeoPhoto[]>>();
+// Fotos importadas por link do Maps, por marcador — estáveis, nunca refeitas.
+const linkPhotosCache = new Map<string, GeoPhoto[]>();
 // ~11 m de precisão: re-snap/reimport do mesmo ponto reusa o cache.
 const gmapsKey = (p: LonLat) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
 // Perfis por provider para a mesma geometria — alternar a fonte não repete a consulta.
@@ -312,7 +328,8 @@ export const useStore = create<AppState>((set, get) => ({
   imageWaypointId: null,
   imageSource: null,
   photoImport: null,
-  hiddenImages: loadHidden(),
+  hiddenImages: loadHiddenSet(HIDDEN_KEY),
+  hiddenBridges: loadHiddenSet(HIDDEN_BRIDGES_KEY),
   gmapsUsage: null,
   ...bootLayers,
   // O provider do perfil restaurado manda; sem perfil, a última fonte usada.
@@ -476,17 +493,36 @@ export const useStore = create<AppState>((set, get) => ({
   }),
   hideImage: (id) => {
     const hiddenImages = new Set(get().hiddenImages).add(id);
-    saveHidden(hiddenImages);
+    saveHiddenSet(HIDDEN_KEY, hiddenImages);
     set({ hiddenImages,
       images: get().images?.filter(p => p.id !== id) ?? null });
   },
+  hideBridge: (id) => {
+    const hiddenBridges = new Set(get().hiddenBridges).add(id);
+    saveHiddenSet(HIDDEN_BRIDGES_KEY, hiddenBridges);
+    set({ hiddenBridges });
+  },
+  addBridges: (crossings) => set((s) => {
+    const known = new Set(s.waypoints.map(w => w.ref).filter(Boolean));
+    const blocked = (c: BridgeCrossing) => known.has(c.id) || s.hiddenBridges.has(c.id) ||
+      s.waypoints.some(w => straightKm(w.point, c.point) < 0.03);
+    const add = crossings.filter(c => !blocked(c)).map(c => ({
+      id: crypto.randomUUID(), point: c.point, note: c.name,
+      color: WAYPOINT_DEFAULT_COLOR, origin: 'bridge' as const, ref: c.id }));
+    return add.length ? { waypoints: [...s.waypoints, ...add] } : {};
+  }),
   updateWaypoint: (id, patch) => set({
     waypoints: get().waypoints.map((w) => w.id === id ? { ...w, ...patch } : w),
   }),
-  removeWaypoint: (id) => set({
-    waypoints: get().waypoints.filter((w) => w.id !== id),
-    imageWaypointId: get().imageWaypointId === id ? null : get().imageWaypointId,
-  }),
+  removeWaypoint: (id) => {
+    const removed = get().waypoints.find(w => w.id === id);
+    // Excluir um marcador de ponte registra o ref — o rescan não a recria.
+    if (removed?.ref) get().hideBridge(removed.ref);
+    set({
+      waypoints: get().waypoints.filter((w) => w.id !== id),
+      imageWaypointId: get().imageWaypointId === id ? null : get().imageWaypointId,
+    });
+  },
   setImageRadius: (v) => set({ imageRadius: v }),
   setImageWaypoint: (id) => set({ imageWaypointId: id }),
   setImageSource: (v) => set({ imageSource: v }),
@@ -573,9 +609,11 @@ export const useStore = create<AppState>((set, get) => ({
       } catch { failed++; return [...await inatP, ...await flickrP, ...await userP]; }
     }));
     if (id !== imagesReq) return;
-    const seen = new Set<string>();
+      const seen = new Set<string>();
     const hidden = get().hiddenImages;
-    const merged = lists.flat()
+    // Fotos de links do Maps: refetch do painel não as descarta nem duplica.
+    const linkExtras = centers.flatMap(c => linkPhotosCache.get(c.id) ?? []);
+    const merged = [...lists.flat(), ...linkExtras]
       .filter(p => !seen.has(p.id) && !hidden.has(p.id) && seen.add(p.id));
     const order = new Map(centers.map((c, i) => [c.id, i]));
     // Cada foto fica atribuída ao ponto mais próximo dela.
@@ -599,6 +637,40 @@ export const useStore = create<AppState>((set, get) => ({
         flickrFailed ? 'Flickr sem resposta.' : null,
         userFailed ? 'Fotos de usuários sem resposta.' : null,
       ].filter(Boolean).join(' ') || null });
+  },
+  importLinkPhotos: async (wid, url) => {
+    const w = get().waypoints.find(x => x.id === wid);
+    if (!w) throw new Error('Marcador não encontrado.');
+    if (!fns) throw new Error('Firebase não configurado.');
+    if (!gmapsEnabled) throw new Error('Google Places não configurado (VITE_GOOGLE_MAPS_API_KEY).');
+    const call = httpsCallable<{ url: string }, ResolvedLink>(
+      fns, 'gmaps_resolve', { timeout: 30_000 });
+    let resolved: ResolvedLink;
+    try {
+      resolved = (await call({ url })).data;
+    } catch (e) {
+      throw new Error((e as { code?: string }).code === 'functions/unauthenticated'
+        ? 'Entre com o Google para importar fotos.' : (e as Error).message);
+    }
+    if (get().gmapsUsage == null) await get().loadGmapsUsage();
+    const u = get().gmapsUsage;
+    if (u != null && (u.search >= GMAPS_SEARCH_LIMIT || u.media >= GMAPS_MEDIA_LIMIT)) {
+      throw new Error('Google Places pausado: limite mensal gratuito atingido.');
+    }
+    const photos = (await searchLinkPhotos(resolved, w.point)).map(p => ({ ...p, wpid: wid }));
+    linkPhotosCache.set(wid, photos);
+    if (!w.note && resolved.name) get().updateWaypoint(wid, { note: resolved.name });
+    const hidden = get().hiddenImages;
+    const seen = new Set(get().images?.map(p => p.id));
+    const extra = photos.filter(p => !seen.has(p.id) && !hidden.has(p.id));
+    set({
+      images: [...(get().images ?? []), ...extra],
+      photoImport: photos.length
+        ? `${photos.length} ${photos.length === 1 ? 'foto adicionada' : 'fotos adicionadas'} do link`
+        : 'Lugar sem fotos no Google.',
+    });
+    setTimeout(() => set({ photoImport: null }), 10_000);
+    return photos.length;
   },
   importPhotos: async (files) => {
     const u = auth?.currentUser;
@@ -826,13 +898,14 @@ export const useStore = create<AppState>((set, get) => ({
 }));
 
 useStore.subscribe((state, prev) => {
-  const { providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm, elevationSource } = state;
+  const { providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm, elevationSource, markers } = state;
   if (providerId === prev.providerId && rivers === prev.rivers && showLabels === prev.showLabels &&
       slopeLayer === prev.slopeLayer && slopeScale === prev.slopeScale &&
-      slopeWindowKm === prev.slopeWindowKm && elevationSource === prev.elevationSource) return;
+      slopeWindowKm === prev.slopeWindowKm && elevationSource === prev.elevationSource &&
+      markers === prev.markers) return;
   try {
     localStorage.setItem(LAYER_KEY, JSON.stringify({
-      providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm, elevationSource,
+      providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm, elevationSource, markers,
     }));
   } catch {
     // Keep the controls usable when browser storage is blocked or full.

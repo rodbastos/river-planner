@@ -7,6 +7,10 @@ Endpoints:
   telemetry_series    — callable; série adotada (cota/vazão/chuva) das estações.
 """
 
+import re
+import urllib.parse
+
+import requests
 from firebase_admin import initialize_app
 from firebase_functions import https_fn
 
@@ -208,3 +212,49 @@ def gmaps_usage(req: https_fn.CallableRequest) -> dict:
             code=https_fn.FunctionsErrorCode.INTERNAL,
             message=f"Falha ao consultar o Cloud Monitoring: {e}",
         )
+
+
+# Resolve shortlinks do Google Maps (maps.app.goo.gl, goo.gl/maps, google.com/maps).
+# O fetch do redirect não roda no browser por CORS — por isso fica na function.
+# Não usa API key: só lê a URL final e extrai place_id (ChIJ), coordenada e nome.
+_LINK_OK = re.compile(
+    r"^https?://(maps\.app\.goo\.gl|goo\.gl/maps|maps\.google\.[\w.]+|"
+    r"www\.google\.[\w.]+/maps)[^\s]*$", re.IGNORECASE)
+
+
+@https_fn.on_call(timeout_sec=30)
+def gmaps_resolve(req: https_fn.CallableRequest) -> dict:
+    _require_auth(req)
+    url = str((req.data or {}).get("url") or "").strip()
+    if not _LINK_OK.match(url):
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
+            message="Cole um link maps.app.goo.gl ou google.com/maps.",
+        )
+    try:
+        res = requests.get(url, timeout=15, allow_redirects=True,
+                           headers={"User-Agent": "Mozilla/5.0"})
+        final = res.url
+    except requests.RequestException as e:
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INTERNAL,
+            message=f"Falha ao resolver o link: {e}",
+        )
+    out: dict = {"url": final}
+    m = (re.search(r"/@(-?\d+\.\d+),(-?\d+\.\d+)", final)
+         or re.search(r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)", final))
+    if m:
+        out["lat"], out["lng"] = float(m.group(1)), float(m.group(2))
+    m = (re.search(r"!1s(ChIJ[\w-]+)", final)
+         or re.search(r"query_place_id=([\w-]+)", final))
+    if m:
+        out["placeId"] = m.group(1)
+    m = re.search(r"/place/([^/@?#]+)", final)
+    if m:
+        out["name"] = urllib.parse.unquote_plus(m.group(1))
+    if "lat" not in out and "placeId" not in out:
+        raise https_fn.HttpsError(
+            code=https_fn.FunctionsErrorCode.INTERNAL,
+            message="O link não aponta para um lugar ou coordenada.",
+        )
+    return out

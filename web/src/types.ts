@@ -59,6 +59,11 @@ export interface Waypoint {
   obs?: string;
   /** Marker color; falls back to WAYPOINT_DEFAULT_COLOR when absent. */
   color?: string;
+  /** Origem do marcador: 'bridge' = detectado automaticamente (cruzamento OSM). */
+  origin?: 'bridge';
+  /** Id estável da travessia OSM (`w<wayid>`) — dedupe entre buscas e
+   *  registro em hiddenBridges quando o usuário exclui. */
+  ref?: string;
 }
 
 export const WAYPOINT_DEFAULT_COLOR = '#f59e0b';

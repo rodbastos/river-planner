@@ -1,7 +1,7 @@
 import { lineString } from '@turf/helpers';
 import type { Feature, LineString } from 'geojson';
 import { chainage, edgeOrigins, originRuns, straightKm, updateRivers, type Origin } from './geo';
-import { nationalWays, onlineWays, type Bounds, type Way } from './osm';
+import { corridorBoxes, nationalWays, onlineWays, type Bounds, type Way } from './osm';
 import type { HydroInfo } from './hydro';
 import type { LonLat } from '../types';
 
@@ -16,20 +16,7 @@ export async function refineNewRoute(line: Track, signal: AbortSignal, refresh =
   const coords = line.geometry.coordinates as LonLat[];
   // The boxes select waterways, not vertices. Download whole ways so a bend
   // can leave the search area without cutting the OSM path in two.
-  const around = ([x, y]: LonLat): Bounds => [x - 0.01, y - 0.01, x + 0.01, y + 0.01];
-  const extend = ([w, s, e, n]: Bounds, [x, y, u, v]: Bounds): Bounds =>
-    [Math.min(w, x), Math.min(s, y), Math.max(e, u), Math.max(n, v)];
-  const boxes: Bounds[] = [];
-  let current = around(coords[0]);
-  for (let i = 1; i < coords.length; i++) {
-    const point = around(coords[i]);
-    const next = extend(current, point);
-    if (next[2] - next[0] > 0.2 || next[3] - next[1] > 0.2) {
-      boxes.push(current);
-      current = extend(around(coords[i - 1]), point);
-    } else current = next;
-  }
-  boxes.push(current);
+  const boxes = corridorBoxes(coords);
   try {
     const local = await nationalWays(boxes, signal);
     if (local) {
@@ -113,7 +100,7 @@ export function refineRoute(line: Track, ways: Way[], bounds?: Bounds) {
   const inside = ([x, y]: LonLat) => !bounds || (x >= bounds[0] && x <= bounds[2] && y >= bounds[1] && y <= bounds[3]);
   const parts = new Map<string, Path[]>();
   for (const way of ways) {
-    const name = normalize(way.tags.name);
+    const name = normalize(way.tags.name ?? '');
     const group = parts.get(name) ?? [];
     parts.set(name, group);
     let part: Path | undefined;

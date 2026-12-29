@@ -82,6 +82,21 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   com `band` 0–4. Escala absoluta fixa (0,5/1/2/5 m/km) ou relativa (frações 20–80% do máximo do rio).
   Os sources `slope`, `selection` e `upstream` usam `tolerance: 0` — o geojson-vt descarta do tile
   LineStrings menores que ~29 km/2^z, e as fatias da rota (dezenas de metros) sumiam em zoom aberto.
+- **Pontes e nomes OSM**: `lib/osm.ts` ganhou o fetcher `overpass` compartilhado (Cache Storage
+  por query, 2 endpoints, timeout 8 s) usado por `onlineWays` (hidrografia do refine), `onlineBridges`
+  (`way["bridge"]`) e `nearbyNamed` (`nwr["name"](around:100)` → `out center`). `corridorBoxes`
+  (caixas ~1,1 km ao longo da rota, máx. ~22 km) saiu de `refineNewRoute` e é reusado pelas pontes.
+  Detecção automática ao carregar a rota (sem toggle — pontes são marcadores) →
+  `lib/bridges.ts/searchBridges`
+  intersecta cada bridge way com a rota segmento a segmento (dedupe 30 m, prefere way nomeada,
+  fallback "Ponte") e `store.addBridges` **converte travessias em marcadores comuns**
+  (`origin: 'bridge'`, `ref` = `w<wayid>` — dedupe entre buscas; pula refs ocultadas ou
+  marcador existente a <30 m). Excluir um marcador de pente grava o `ref` em `hiddenBridges`
+  (`river-planner:hidden-bridges:v1`) → não volta no rescan. No detalhe do marcador, o botão
+  "Nomes · OSM" chama `nearbyNamed` a 100 m e mostra chips clicáveis que preenchem o `note`
+  (auto-preenche com o mais próximo se vazio). Popups de marcador (inclusive pontes) são
+  padronizados com o link "Buscar no Google Maps" (`/maps/search/?api=1&query=lat,lng` —
+  site público, sem API/custo; o usuário digita o termo lá). Zero custo — não usa a cota do Places.
 - **Telemetria ANA**: modo `telemetry` do painel inferior (botão no canto superior direito da
   TopBar e do `chart-tools`), ocupa o lugar do módulo de declividade. Callables
   `telemetry_stations` (coords da rota → estações telemétricas ordenadas por distância; o
@@ -163,6 +178,16 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   no cliente, usando o mesmo raio do seletor. `deletePhoto` (lixeira no lightbox,
   só nas próprias) apaga doc + arquivos; status do envio aparece na toolbar
   (`photoImport`).
+  **Fotos por link do Maps** (source `places`, id `g:<photo-name>`): campo no detalhe
+  do marcador aceita shortlink `maps.app.goo.gl`/`google.com/maps` → callable
+  `gmaps_resolve` (`main.py`, auth, sem API key — fetch server-side porque o redirect
+  é bloqueado por CORS no browser) devolve `lat/lng`, `placeId` (ChIJ ou
+  `query_place_id`) e `name` da URL final. `gmaps.ts/searchLinkPhotos`: com `placeId`
+  usa `GET /places/{id}` fieldMask `id,photos` — **SKU IDs Only, grátis e ilimitado**;
+  sem place_id (link com CID hex) cai em 1 Text Search por nome+coordenada (Pro);
+  pin solto sem lugar cai no `searchPlacesPhotos` (Nearby). Traz 1 foto (`photos[0]`,
+  a capa) → `linkPhotosCache` por wpid (reentra no merge de `fetchImages`, dedupe por
+  id) e o nome resolvido preenche o `note` se vazio.
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
 - **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
   'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique

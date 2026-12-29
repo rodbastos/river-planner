@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useStore } from '../store';
 import { parseCoordinates } from '../lib/geoparse';
-import { ChartNoAxesCombined, Check, ChevronDown, Crosshair, Flag, LocateFixed, MapPin, Trash2, Waves, X } from 'lucide-react';
+import { ChartNoAxesCombined, Check, ChevronDown, Crosshair, Flag, LocateFixed, MapPin, Tag, Trash2, Waves, X } from 'lucide-react';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { point as tpoint } from '@turf/helpers';
 import type { Feature, LineString } from 'geojson';
@@ -9,7 +9,8 @@ import { elevAtKm, elevationGaps, elevationSourceLabel, ELEVATION_SOURCES, hover
 import RouteWarning from './RouteWarning';
 import RouteManager from './RouteManager';
 import type { Choice, HydroInfo } from '../lib/hydro';
-import { WAYPOINT_DEFAULT_COLOR, type ElevationSource, type LonLat } from '../types';
+import { nearbyNamed, type Poi } from '../lib/osm';
+import { WAYPOINT_DEFAULT_COLOR, type ElevationSource, type LonLat, type Waypoint } from '../types';
 
 function fmt(v: number | null | undefined, digits = 1, suffix = ''): string {
   if (v == null || Number.isNaN(v)) return '—';
@@ -54,9 +55,33 @@ export default function SidePanel() {
   const waypoints = useStore(s => s.waypoints);
   const [pointsOpen, setPointsOpen] = useState(true);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [pois, setPois] = useState<Record<string, Poi[] | 'loading' | 'error' | 'empty'>>({});
+  const [links, setLinks] = useState<Record<string, string>>({});
   const info = route?.line.properties?.bho6 as HydroInfo | undefined;
   const turn = info?.upstreamFromKm;
   const st = useStore.getState;
+
+  async function searchNames(w: Waypoint) {
+    setPois(v => ({ ...v, [w.id]: 'loading' }));
+    try {
+      const found = await nearbyNamed(w.point, 100, new AbortController().signal);
+      setPois(v => ({ ...v, [w.id]: found.length ? found : 'empty' }));
+      if (!w.note && found[0]) st().updateWaypoint(w.id, { note: found[0].name });
+    } catch {
+      setPois(v => ({ ...v, [w.id]: 'error' }));
+    }
+  }
+
+  async function importLink(w: Waypoint, url: string) {
+    setLinks(v => ({ ...v, [w.id]: 'loading' }));
+    try {
+      const n = await st().importLinkPhotos(w.id, url);
+      setLinks(v => ({ ...v, [w.id]:
+        n ? `${n} ${n === 1 ? 'foto adicionada' : 'fotos adicionadas'} — veja na galeria.` : 'Lugar sem fotos no Google.' }));
+    } catch (e) {
+      setLinks(v => ({ ...v, [w.id]: (e as Error).message || 'Falha ao importar.' }));
+    }
+  }
 
   function showMap() {
     if (window.matchMedia('(max-width: 760px)').matches) st().setSidebarOpen(false);
@@ -218,6 +243,7 @@ export default function SidePanel() {
             const km = route ? markerKm(route.line, w.point) : null;
             const open = !!expanded[w.id];
             const color = w.color ?? WAYPOINT_DEFAULT_COLOR;
+            const found = pois[w.id];
             return <div className="marker" key={w.id}>
               <div className="marker-head">
                 <button type="button" className="dot" style={{ background: color }} title="Mudar cor"
@@ -252,6 +278,21 @@ export default function SidePanel() {
                     <button className="icon confirm" title="Aplicar coordenadas"><Check /></button>
                   </div>
                 </form>
+                <form onSubmit={e => {
+                  e.preventDefault();
+                  const field = e.currentTarget.elements.namedItem('glink') as HTMLInputElement;
+                  const url = field.value.trim();
+                  if (url) void importLink(w, url);
+                }}>
+                  <div className="field">
+                    <input name="glink" aria-label="Link do Google Maps"
+                      placeholder="Link do Maps (maps.app.goo.gl…) — puxar fotos" />
+                    <button className="icon confirm" title="Importar fotos do link"
+                      disabled={links[w.id] === 'loading'}><Check /></button>
+                  </div>
+                </form>
+                {links[w.id] === 'loading' && <p>Importando fotos…</p>}
+                {links[w.id] && links[w.id] !== 'loading' && <p>{links[w.id]}</p>}
                 <textarea className="marker-obs" value={w.obs ?? ''} rows={2}
                   placeholder="Observações…" aria-label="Observações do marcador"
                   onChange={e => st().updateWaypoint(w.id, { obs: e.target.value })} />
@@ -265,9 +306,19 @@ export default function SidePanel() {
                     st().flyTo(w.point);
                     showMap();
                   }}><LocateFixed />Ver no mapa</button>
+                  <button type="button" className="btn" disabled={pois[w.id] === 'loading'}
+                    onClick={() => void searchNames(w)}><Tag />Nomes · OSM</button>
                   <button type="button" className="btn" onClick={() => st().removeWaypoint(w.id)}>
                     <Trash2 />Excluir</button>
                 </div>
+                {found === 'loading' && <p>Buscando nomes no OSM…</p>}
+                {found === 'error' && <p role="alert">OpenStreetMap indisponível.</p>}
+                {found === 'empty' && <p>Nada com nome a menos de 100 m.</p>}
+                {Array.isArray(found) && <div className="marker-pois">
+                  {found.map(p => <button key={p.name} type="button" className="poi"
+                    title={`${p.kind ? `${p.kind} · ` : ''}${Math.round(p.dist)} m — usar como rótulo`}
+                    onClick={() => st().updateWaypoint(w.id, { note: p.name })}>{p.name}</button>)}
+                </div>}
               </div>}
             </div>;
           })}

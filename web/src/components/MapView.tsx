@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crosshair, Layers, LocateFixed, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
+import { Crosshair, Layers, LocateFixed, MapPin, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
 import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
@@ -7,6 +7,7 @@ import { loadView, saveView, SLOPE_WINDOWS, useStore } from '../store';
 import { esriCaptureDate, getProvider, listProviders } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
+import { searchBridges } from '../lib/bridges';
 import type { LonLat, TelemetryStation } from '../types';
 import type { Feature, Point } from 'geojson';
 
@@ -142,12 +143,31 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
       'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } });
 }
 
+const gmapsUrl = (p: LonLat) =>
+  `https://www.google.com/maps/search/?api=1&query=${p[1]},${p[0]}`;
+
+// Popup padronizado (pontes, marcadores): texto + busca gratuita no Google Maps.
+function popupBody(text: string, point: LonLat) {
+  const box = document.createElement('div');
+  const label = document.createElement('div');
+  label.textContent = text;
+  const link = document.createElement('a');
+  link.className = 'btn';
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.href = gmapsUrl(point);
+  link.textContent = 'Buscar no Google Maps';
+  box.append(label, link);
+  return box;
+}
+
 export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<maplibregl.Map | null> }) {
   const ref = useRef<HTMLDivElement>(null);
   const route = useStore((s) => s.route);
   const showLabels = useStore((s) => s.showLabels);
   const profile = useStore((s) => s.profile);
   const slopeLayer = useStore((s) => s.slopeLayer);
+  const markers = useStore((s) => s.markers);
   const picking = useStore(s => s.picking);
   const notice = useStore(s => !s.sidebarOpen && (s.profileLoading ? 'Extraindo perfil…' : s.profileError));
   const providerId = useStore(s => s.providerId);
@@ -201,7 +221,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       const pts = [];
       if (st.putIn) pts.push(tpoint(st.putIn, { role: 'putin', label: 'Put-in' }));
       if (st.takeOut) pts.push(tpoint(st.takeOut, { role: 'takeout', label: 'Take-out' }));
-      st.waypoints.forEach((w, i) =>
+      if (st.markers) st.waypoints.forEach((w, i) =>
         pts.push(tpoint(w.point, { role: 'waypoint', label: w.note || `${i + 1}`, wpid: w.id, color: w.color })));
       src('points')?.setData(featureCollection(pts));
       src('selection')?.setData(
@@ -267,7 +287,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       if (s.mapTarget && s.mapTarget !== prev.mapTarget) {
         map.easeTo({ center: s.mapTarget.point, zoom: Math.max(map.getZoom(), 14), duration: 550 });
       }
-      if (s.choice !== prev.choice || s.route !== prev.route || s.putIn !== prev.putIn || s.takeOut !== prev.takeOut || s.selection !== prev.selection || s.waypoints !== prev.waypoints) {
+      if (s.choice !== prev.choice || s.route !== prev.route || s.putIn !== prev.putIn || s.takeOut !== prev.takeOut || s.selection !== prev.selection || s.waypoints !== prev.waypoints || s.markers !== prev.markers) {
         applyData();
         if (s.choice && s.choice !== prev.choice) {
           map.easeTo({ center: s.choice[s.focusPoint].point, zoom: 15 });
@@ -328,7 +348,9 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         .find(f => f.properties?.role === 'waypoint');
       const w = hit && st.waypoints.find(x => x.id === hit.properties?.wpid);
       if (w) new maplibregl.Popup({ closeButton: false, className: 'marker-pop', offset: 14, maxWidth: '260px' })
-        .setLngLat(w.point).setText([w.note, w.obs].filter(Boolean).join('\n') || 'Marcador sem observação')
+        .setLngLat(w.point).setDOMContent(
+          popupBody([w.note, w.obs].filter(Boolean).join('\n') || 'Marcador sem observação',
+            w.point))
         .addTo(map);
     });
     const readout = ({ lat, lng }: maplibregl.LngLat) => {
@@ -465,6 +487,31 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     return () => { serial++; map.off('moveend', refresh); map.off('style.load', refresh); };
   }, [rivers, showLabels]);
 
+  // Pontes sobre a rota (OSM): detecção automática — travessias viram
+  // marcadores comuns (origin 'bridge'); o dedupe por ref evita duplicatas.
+  useEffect(() => {
+    let serial = 0;
+    let ctrl: AbortController | undefined;
+    const refresh = async () => {
+      const id = ++serial;
+      ctrl?.abort();
+      const st = useStore.getState();
+      if (!st.route) return;
+      ctrl = new AbortController();
+      setLayerStatus('Buscando pontes no OSM…');
+      try {
+        const found = await searchBridges(st.route.line, ctrl.signal);
+        if (id !== serial) return;
+        st.addBridges(found);
+        setLayerStatus('');
+      } catch {
+        if (id === serial) setLayerStatus('OpenStreetMap indisponível');
+      }
+    };
+    void refresh();
+    return () => { serial++; ctrl?.abort(); };
+  }, [route]);
+
   useEffect(() => {
     const cancel = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -512,6 +559,10 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         <label className="layer-row"><Waves />Rios · BHO6
           <input type="checkbox" role="switch" checked={rivers}
             onChange={e => useStore.setState({ rivers: e.target.checked })} />
+        </label>
+        <label className="layer-row"><MapPin />Marcadores
+          <input type="checkbox" role="switch" checked={markers}
+            onChange={e => useStore.setState({ markers: e.target.checked })} />
         </label>
         <label className="layer-row"><ChartNoAxesCombined />Rio por declividade
           <input type="checkbox" role="switch" checked={slopeLayer}
