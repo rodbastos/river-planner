@@ -406,12 +406,29 @@ test('new routes sample elevations only after OSM refinement, with BHO6 fallback
     entryPoints: ['src/store.ts'], bundle: true, write: false, format: 'esm',
     define: { 'import.meta.env': '{}', 'import.meta.url': JSON.stringify(import.meta.url), 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'mock-elevation', setup(build) {
-      build.onResolve({ filter: /^(firebase\/(functions|firestore)|\.\/lib\/firebase)$/ }, ({ path }) => ({ path, namespace: 'mock' }));
-      build.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({
-        contents: 'export const fns = {}; export const db = null; export const doc = () => null;'
+      build.onResolve({ filter: /firebase/ }, ({ path }) => ({ path, namespace: 'mock' }));
+      const stubs = {
+        'firebase/app': 'export const initializeApp = () => ({});',
+        'firebase/auth': 'export const getAuth = () => null; export const connectAuthEmulator = () => {};'
+          + ' export const onAuthStateChanged = () => () => {};',
+        'firebase/firestore': 'export const doc = () => null; export const collection = () => null;'
           + ' export const getDoc = async () => ({ exists: () => false });'
-          + ' export const setDoc = async () => {}; export const increment = (n) => n;'
-          + ' export const httpsCallable = () => globalThis.sampleElevation;',
+          + ' export const getDocs = async () => ({ docs: [] });'
+          + ' export const setDoc = async () => {}; export const addDoc = async () => ({});'
+          + ' export const updateDoc = async () => {}; export const deleteDoc = async () => {};'
+          + ' export const increment = (n) => n; export const query = (q) => q;'
+          + ' export const where = () => null; export const serverTimestamp = () => null;'
+          + ' export const getFirestore = () => null; export const connectFirestoreEmulator = () => {};',
+        'firebase/functions': 'export const httpsCallable = () => globalThis.sampleElevation;'
+          + ' export const getFunctions = () => null; export const connectFunctionsEmulator = () => {};',
+        'firebase/storage': 'export const ref = () => null; export const uploadBytes = async () => ({});'
+          + ' export const getDownloadURL = async () => ""; export const deleteObject = async () => {};'
+          + ' export const getStorage = () => null; export const connectStorageEmulator = () => {};',
+      };
+      build.onLoad({ filter: /.*/, namespace: 'mock' }, ({ path }) => ({
+        contents: stubs[path] ?? 'export const app = null; export const auth = null;'
+          + ' export const db = null; export const fns = {}; export const storage = null;'
+          + ' export const firebaseConfigured = false;',
       }));
     } }],
   });
