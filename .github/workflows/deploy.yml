@@ -107,7 +107,9 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json
 
+      # Sem o target storage: a SA do CI não tem firebasestorage.defaultBucket.get —
+      # storage.rules muda raramente e é deployado manualmente (firebase deploy --only storage).
       - name: Deploy hosting, functions and firestore
-        run: firebase deploy --project river-planner
+        run: firebase deploy --project river-planner --only hosting,functions,firestore
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json

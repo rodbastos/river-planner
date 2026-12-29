@@ -39,8 +39,11 @@ firebase deploy              # hosting + functions + rules
 `.github/workflows/deploy.yml` — push em `main` (ou `workflow_dispatch` manual) faz deploy
 completo: baixa os tiles BHO6 do asset `bho6-v1.tar` da release `bho6-v1` (o GeoPackage e os
 binários não são versionados), roda `npm ci` + `node --test routing.test.mjs` + build do `web/`
-e `firebase deploy` (hosting + functions + firestore — o predeploy `check-build.mjs` valida
-os tiles no `web/dist`).
+e `firebase deploy --only hosting,functions,firestore` (o predeploy `check-build.mjs` valida
+os tiles no `web/dist`). **O target `storage` fica fora do CI**: a SA
+`github-actions@…` não tem `firebasestorage.defaultBucket.get` — `storage.rules` muda
+raramente e é deployado manualmente (`firebase deploy --only storage`; alternativa:
+dar `roles/firebasestorage.admin` à SA e voltar o target).
 
 Secrets do repo: `FIREBASE_SERVICE_ACCOUNT` (JSON da SA `github-actions@river-planner.iam.
 gserviceaccount.com`) e `VITE_*` (espelho de `web/.env.local`; cada um aceita fallback em repo
