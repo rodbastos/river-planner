@@ -264,7 +264,11 @@ const flickrCache = new Map<string, GeoPhoto[]>();
 const userPhotosCache = new Map<string, GeoPhoto[]>();
 // Google separado: chave sem raio (GMAPS_RADIUS_M é fixo) — trocar o raio do
 // seletor refaz só a busca do Commons, não gasta a cota do Places.
-const gmapsCache = new Map<string, GeoPhoto[]>();
+// Guarda a Promise in-flight: fetchImages concorrente compartilha a mesma
+// chamada em vez de disparar um segundo searchNearby.
+const gmapsCache = new Map<string, Promise<GeoPhoto[]>>();
+// ~11 m de precisão: re-snap/reimport do mesmo ponto reusa o cache.
+const gmapsKey = (p: LonLat) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
 // Perfis por provider para a mesma geometria — alternar a fonte não repete a consulta.
 const profileCache = new WeakMap<Feature<LineString>, Map<ElevationSource, ElevationProfile>>();
 function cacheProfile(line: Feature<LineString>, source: ElevationSource, p: ElevationProfile) {
@@ -545,12 +549,20 @@ export const useStore = create<AppState>((set, get) => ({
             .then(r => { userPhotosCache.set(key, r); return r; })
             .catch(() => { userFailed = true; return [] as GeoPhoto[]; });
       try {
-        let gPhotos = gOk && !force ? gmapsCache.get(`${c.point[0]},${c.point[1]}`) : undefined;
-        if (gOk && !gPhotos) {
-          gPhotos = await searchPlacesPhotos(c.point, GMAPS_RADIUS_M)
-            .catch(e => { gDenied ||= /inválid/.test((e as Error).message); return [] as GeoPhoto[]; });
-          gmapsCache.set(`${c.point[0]},${c.point[1]}`, gPhotos);
+        const gkey = gmapsKey(c.point);
+        // Places ignora o force: o resultado da mesma coordenada é estável e cada
+        // searchNearby é tarifado — o botão refresh refaz só as fontes gratuitas.
+        let gReq = gOk ? gmapsCache.get(gkey) : undefined;
+        if (gOk && !gReq) {
+          gReq = searchPlacesPhotos(c.point, GMAPS_RADIUS_M);
+          gmapsCache.set(gkey, gReq);
         }
+        // Falha sai do cache — a próxima busca retenta em vez de reter o erro.
+        const gPhotos = gReq && await gReq.catch(e => {
+          gDenied ||= /inválid/.test((e as Error).message);
+          if (gmapsCache.get(gkey) === gReq) gmapsCache.delete(gkey);
+          return [] as GeoPhoto[];
+        });
         let commons = !force && commonsCache.get(key);
         if (!commons) {
           commons = await searchCommonsImages(c.point, imageRadius);
@@ -602,7 +614,9 @@ export const useStore = create<AppState>((set, get) => ({
       userPhotosCache.clear();
       set({ photoImport: `${added} ${added === 1 ? 'foto adicionada' : 'fotos adicionadas'}` +
         (skipped ? ` · ${skipped} ${skipped === 1 ? 'ignorada' : 'ignoradas'} (sem GPS ou formato)` : '') });
-      if (added && get().images) void get().fetchImages(true);
+      // Só as fotos de usuários mudaram — refetch sem force reusa os caches das
+      // outras fontes (em especial o Places, que é tarifado).
+      if (added && get().images) void get().fetchImages();
     } catch (e) {
       set({ photoImport: `Falha no envio: ${(e as Error).message}` });
     }

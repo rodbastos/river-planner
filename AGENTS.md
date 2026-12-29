@@ -131,8 +131,10 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   marcadores e take-out (`'takeout'`). Resultados ficam em
   `images` na store (lista plana, dedupe por `pageId`; cada foto ganha `wpid`/`dist` do ponto mais
   próximo; caches separados em memória: Commons, iNaturalist e Flickr por coordenada+raio do seletor e
-  Google só por coordenada — trocar o raio não gasta
-  a cota do Places); ponto/raio alterado com o painel aberto refaz a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
+  Google só por coordenada arredondada a 4 casas (~11 m) guardando a Promise in-flight — trocar o raio
+  não gasta a cota do Places, re-snap/reimport do mesmo ponto reusa o cache, fetches concorrentes
+  compartilham a mesma chamada, falha sai do cache para retentar e nem o refresh (`force`) refaz
+  busca na mesma coordenada); ponto/raio alterado com o painel aberto refaz a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
   única ordenada por ponto+distância, com badge colorido do ponto em cada card, filtro por
   ponto, fonte (`imageSource` na store — também filtra os pontos do source `photos` no mapa)
   e raio (500 m–10 km), lightbox com "Ver no mapa"/link pro Commons e botão que cria um
