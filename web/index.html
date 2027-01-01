@@ -30,6 +30,14 @@
       </ul>
       <p>Carregando o aplicativo…</p>
     </div></main></div>
+    <script>
+      // A home pré-renderizada é conteúdo SEO da "/"; fora dela, quem abre um
+      // link direto não deve ver a apresentação enquanto o app carrega.
+      if (location.pathname !== '/') {
+        document.getElementById('root').innerHTML =
+          '<main class="home"><p role="status">Abrindo…</p></main>';
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
