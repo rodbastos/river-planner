@@ -2,8 +2,9 @@ import { featureCollection, lineString, multiLineString } from '@turf/helpers';
 import type { FeatureCollection } from 'geojson';
 import type { Timestamp } from 'firebase/firestore';
 import { hydro } from './hydro';
+import { esriTileUrl } from './basemaps';
 import { fetchSharedExpedition, type SharedExpedition } from './expeditions';
-import type { LonLat } from '../types';
+import type { ElevationProfile, LonLat } from '../types';
 
 /**
  * Pacotes offline (IndexedDB `ygara-offline`): uma cópia por conta e
@@ -29,6 +30,8 @@ export interface OfflinePackage {
   payload: SharedExpedition;
   /** Hidrografia do corredor da rota (BHO6) pronta para o mapa offline. */
   hydro: FeatureCollection;
+  /** Quantos tiles de imagem do corredor foram gravados no cache (0 = sem imagem). */
+  imagery?: number;
 }
 
 export type DownloadState =
@@ -114,17 +117,124 @@ async function corridorHydro(route: SharedExpedition['route']): Promise<FeatureC
   ]);
 }
 
+// --- Imagem de satélite do corredor ---------------------------------------
+
+/** Cache do runtimeCaching do service worker — tiles pré-baixados são
+ * servidos por ele quando o mapa pede a mesma URL offline. */
+const IMAGERY_CACHE = 'ygara-basemap';
+/** Margem lateral dos tiles de imagem: ~4 km de cada lado do traçado. */
+const IMAGERY_MARGIN_KM = 4;
+/** Teto de tiles por pacote — acima disso, perde o zoom mais detalhado. */
+const IMAGERY_MAX_TILES = 900;
+const IMAGERY_ZOOMS = [9, 10, 11, 12, 13];
+
+function tileIndex(lng: number, lat: number, z: number): [number, number] {
+  const n = 2 ** z;
+  const x = Math.floor((lng + 180) / 360 * n);
+  const latRad = lat * Math.PI / 180;
+  const y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+  return [x, y];
+}
+
+/** Pontos a cada `stepKm` — rotas com vértices esparsos não deixam buracos no corredor. */
+function densify(coords: LonLat[], stepKm: number): LonLat[] {
+  const out: LonLat[] = [];
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i], b = coords[i + 1];
+    out.push(a);
+    const mid = (a[1] + b[1]) / 2 * Math.PI / 180;
+    const dx = (b[0] - a[0]) * Math.cos(mid), dy = b[1] - a[1];
+    const dKm = Math.hypot(dx, dy) * 111.32;
+    const n = Math.floor(dKm / stepKm);
+    for (let k = 1; k <= n; k++) {
+      const t = k * stepKm / dKm;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    }
+  }
+  if (coords.length) out.push(coords[coords.length - 1]);
+  return out;
+}
+
+/** Tiles (z/x/y) que cobrem o traçado com margem, apenas ao longo do corredor. */
+function corridorTiles(coords: LonLat[], zooms: number[]): { z: number; x: number; y: number }[] {
+  const out = new Map<string, { z: number; x: number; y: number }>();
+  const lat0 = coords.reduce((s, c) => s + c[1], 0) / (coords.length || 1);
+  // Ponto de amostragem a cada ~2 km — denso o suficiente para a menor faixa (z13).
+  const pts = densify(coords, 2);
+  for (const z of zooms) {
+    const n = 2 ** z;
+    const metersPerTile = 40075016.686 * Math.cos(lat0 * Math.PI / 180) / n;
+    const r = Math.ceil(IMAGERY_MARGIN_KM * 1000 / metersPerTile);
+    for (const [lng, lat] of pts) {
+      const [cx, cy] = tileIndex(lng, lat, z);
+      for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+        const x = cx + dx, y = cy + dy;
+        if (x < 0 || y < 0 || x >= n || y >= n) continue;
+        out.set(`${z}/${y}/${x}`, { z, x, y });
+      }
+    }
+  }
+  return [...out.values()];
+}
+
+/** URLs Esri do corredor; perde zooms detalhados até caber no teto. */
+function imageryUrls(route: SharedExpedition['route']): string[] {
+  const coords = route.geometry.coordinates as LonLat[];
+  for (let maxZ = IMAGERY_ZOOMS[IMAGERY_ZOOMS.length - 1]; ; maxZ--) {
+    const zooms = IMAGERY_ZOOMS.filter(z => z <= maxZ);
+    const tiles = corridorTiles(coords, zooms);
+    if (tiles.length <= IMAGERY_MAX_TILES || maxZ === IMAGERY_ZOOMS[0]) {
+      return tiles.map(t => esriTileUrl(t.z, t.y, t.x));
+    }
+  }
+}
+
+/** Pré-baixa os tiles no cache do SW, 8 por vez; pula os já cacheados. */
+async function prefetchImagery(urls: string[], onProgress?: (done: number, total: number) => void): Promise<number> {
+  if (!('caches' in window)) return 0;
+  const cache = await caches.open(IMAGERY_CACHE);
+  let done = 0, stored = 0;
+  const pull = async (url: string) => {
+    try {
+      if (!(await cache.match(url))) {
+        const res = await fetch(url);
+        if (res.ok) { await cache.put(url, res); stored++; }
+      } else stored++;
+    } catch { /* tile falhou — segue sem ele */ }
+    onProgress?.(++done, urls.length);
+  };
+  for (let i = 0; i < urls.length; i += 8) {
+    await Promise.all(urls.slice(i, i + 8).map(pull));
+  }
+  return stored;
+}
+
 /**
- * Baixa a expedição fresca + a hidrografia do corredor e grava o pacote só
- * no final — uma atualização interrompida preserva a última versão válida.
+ * Baixa a expedição fresca + a hidrografia e a imagem do corredor e grava o
+ * pacote só no final — uma atualização interrompida preserva a última versão
+ * válida. `profile` cobre o caso do documento salvo antes do cálculo terminar:
+ * o perfil calculado na sessão entra no pacote sem regravar o servidor.
  */
-export async function downloadPackage(uid: string, expId: string,
-  current?: SharedExpedition): Promise<OfflinePackage> {
-  const exp = current ?? await fetchSharedExpedition(expId);
+export async function downloadPackage(uid: string, expId: string, opts: {
+  current?: SharedExpedition;
+  profile?: ElevationProfile | null;
+  imagery?: boolean;
+  onProgress?: (phase: 'hidrografia' | 'imagens', done: number, total: number) => void;
+} = {}): Promise<OfflinePackage> {
+  const exp = opts.current ?? await fetchSharedExpedition(expId);
   if (!exp.route?.geometry?.coordinates?.length) {
     throw new Error('Expedição sem geometria — pacote inválido.');
   }
+  if (!exp.profile?.raw?.some(v => v != null) && opts.profile?.raw?.some(v => v != null)) {
+    exp.profile = opts.profile;
+  }
+  opts.onProgress?.('hidrografia', 0, 1);
   const hydro = await corridorHydro(exp.route);
+  let imagery = 0;
+  if (opts.imagery !== false) {
+    const urls = imageryUrls(exp.route);
+    imagery = await prefetchImagery(urls, (d, t) => opts.onProgress?.('imagens', d, t));
+  }
   const pkg: OfflinePackage = {
     key: `${uid}:${expId}`,
     uid,
@@ -134,6 +244,7 @@ export async function downloadPackage(uid: string, expId: string,
     downloadedAt: Date.now(),
     payload: exp,
     hydro,
+    imagery,
   };
   // Validação mínima antes de marcar como pronto.
   if (!pkg.payload.name || pkg.hydro.features.length === 0) {

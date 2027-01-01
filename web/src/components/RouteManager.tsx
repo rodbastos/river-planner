@@ -275,6 +275,7 @@ function OfflineButton({ uid, id }: { uid: string; id: string }) {
   const [pkg, setPkg] = useState<OfflinePackage | null>(null);
   const [busy, setBusy] = useState<'down' | 'del' | null>(null);
   const [fail, setFail] = useState('');
+  const [progress, setProgress] = useState('');
   const route = useStore(s => s.route);
   const marginKm = route
     ? corridorMarginKm(route.line.geometry.coordinates as LonLat[])
@@ -293,8 +294,16 @@ function OfflineButton({ uid, id }: { uid: string; id: string }) {
   async function download() {
     setBusy('down');
     setFail('');
+    setProgress('');
     try {
-      setPkg(await downloadPackage(uid, id));
+      // O perfil calculado na sessão cobre documento salvo antes do fim do cálculo.
+      const st = useStore.getState();
+      const profile = st.expedition?.id === id ? st.profile : null;
+      setPkg(await downloadPackage(uid, id, {
+        profile,
+        onProgress: (phase, done, total) => setProgress(
+          phase === 'imagens' ? `imagens ${done}/${total}` : 'hidrografia…'),
+      }));
     } catch (e) {
       setFail(e instanceof Error ? e.message : 'Falha no download.');
     } finally { setBusy(null); }
@@ -310,7 +319,8 @@ function OfflineButton({ uid, id }: { uid: string; id: string }) {
     {state === 'none' && <button className="btn" title={`Baixa ${coverage}`}
       onClick={() => void download()}>
       <HardDriveDownload />Baixar p/ offline</button>}
-    {state === 'downloading' && <button className="btn" disabled><HardDriveDownload />Baixando…</button>}
+    {state === 'downloading' && <button className="btn" disabled>
+      <HardDriveDownload />Baixando {progress}</button>}
     {state === 'ready' && <>
       <span role="status" className="offline-ok"><Check />Disponível offline</span>
       <button className="icon" title="Remover cópia local" aria-label="Remover cópia local"

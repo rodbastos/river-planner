@@ -20,13 +20,14 @@ export default defineConfig({
         // Inclui os .pbf de glifos locais (rótulos offline) e o manifesto.
         globPatterns: ['**/*.{js,css,html,svg,png,ico,txt,woff,woff2,pbf,webmanifest,json}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        // Tiles do Esri/OSM ficam em cache de runtime leve (só o que foi visto).
+        // Tiles do Esri/OSM: cache de runtime que também recebe o
+        // pré-download do corredor feito pelo pacote offline (mesmo cacheName).
         runtimeCaching: [{
           urlPattern: /^https:\/\/(demotiles\.maplibre\.org|ibasemaps-api\.arcgis\.com|.*\.tile\.openstreetmap\.org|.*\.tile\.opentopomap\.org)\//,
           handler: 'CacheFirst',
           options: {
             cacheName: 'ygara-basemap',
-            expiration: { maxEntries: 400, maxAgeSeconds: 7 * 24 * 3600 },
+            expiration: { maxEntries: 4000, maxAgeSeconds: 60 * 24 * 3600 },
           },
         }],
       },

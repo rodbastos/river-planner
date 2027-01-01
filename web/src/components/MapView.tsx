@@ -52,7 +52,8 @@ function frame(map: maplibregl.Map) {
 }
 
 function riverColor(providerId: string) {
-  return providerId === 'esri' ? '#8ee6ff' : '#0065ad';
+  // Fundo escuro (satélite ou offline) pede rio claro; rasters claros pedem azul.
+  return providerId === 'osm' || providerId === 'opentopo' ? '#0065ad' : '#8ee6ff';
 }
 
 function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
@@ -213,7 +214,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const offlineMap = useStore(s => !!s.offlineHydro);
   const provider = offlineMap ? offlineProvider : getProvider(providerId);
   const basemaps = listProviders();
-  const styleKey = useRef(provider.id);
+  const lastProvider = useRef(provider);
   const [layers, setLayers] = useState(false);
   const rivers = useStore(s => s.rivers);
   const [layerStatus, setLayerStatus] = useState('');
@@ -397,7 +398,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       (map.getSource('photos') as maplibregl.GeoJSONSource | undefined)?.setData(featureCollection(feats));
     };
     map.on('style.load', () => {
-      addAnalysisLayers(map, styleKey.current);
+      addAnalysisLayers(map, lastProvider.current.id);
       applyData();
     });
     const sub = useStore.subscribe((s, prev) => {
@@ -689,16 +690,17 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (styleKey.current === provider.id) return;
+    const prev = lastProvider.current;
+    if (prev === provider) return;
     const swap = () => {
-      const previous = getProvider(styleKey.current).style();
+      const previous = prev.style();
       const next = provider.style();
-      for (const layer of previous.layers) map.removeLayer(layer.id);
-      for (const id of Object.keys(previous.sources)) map.removeSource(id);
+      for (const layer of previous.layers) if (map.getLayer(layer.id)) map.removeLayer(layer.id);
+      for (const id of Object.keys(previous.sources)) if (map.getSource(id)) map.removeSource(id);
       for (const [id, source] of Object.entries(next.sources)) map.addSource(id, source);
       for (const layer of next.layers) map.addLayer(layer, 'hydro');
       map.setPaintProperty('hydro', 'line-color', riverColor(provider.id));
-      styleKey.current = provider.id;
+      lastProvider.current = provider;
     };
     if (map.getLayer('hydro')) swap();
     else map.once('style.load', swap);

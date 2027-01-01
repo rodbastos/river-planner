@@ -16,7 +16,18 @@ export interface BasemapProvider {
 }
 
 const ARCGIS_KEY = import.meta.env.VITE_ARCGIS_API_KEY ?? '';
-const ESRI_MAX_ZOOM = 19;
+export const ESRI_MAX_ZOOM = 19;
+export const ESRI_ATTRIBUTION =
+  'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community';
+// Template exato usado pelo estilo — o pré-download deve gerar URLs idênticas
+// (ordem {z}/{y}/{x}) para o service worker servir do cache.
+export const ESRI_TILE_URL =
+  `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=${ARCGIS_KEY}`;
+
+export function esriTileUrl(z: number, y: number, x: number): string {
+  return ESRI_TILE_URL
+    .replace('{z}', `${z}`).replace('{y}', `${y}`).replace('{x}', `${x}`);
+}
 // Glifos locais (public/fonts/Noto Sans Regular): rótulos funcionam offline
 // e sem depender de CDN. Faixas baixadas: 0-255, 256-511 e 8192-8447 (latim +
 // pontuação) — fora delas o MapLibre omite o glifo sem quebrar o mapa.
@@ -53,13 +64,10 @@ function esriStyle(): StyleSpecification {
   const sources: StyleSpecification['sources'] = {
     'rp-esri-imagery': {
       type: 'raster',
-      tiles: [
-        `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=${ARCGIS_KEY}`,
-      ],
+      tiles: [ESRI_TILE_URL],
       tileSize: 256,
       maxzoom: ESRI_MAX_ZOOM,
-      attribution:
-        'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community',
+      attribution: ESRI_ATTRIBUTION,
     },
   };
   return { version: 8, sources, layers, glyphs: GLYPHS };
@@ -113,21 +121,34 @@ const topoProvider: BasemapProvider = {
 };
 
 /**
- * Mapa offline mínimo: fundo escuro + camadas de análise. A hidrografia do
+ * Mapa offline: fundo escuro + imagem Esri servida do cache do service worker
+ * (o pacote pré-baixa os tiles do corredor; onde não há tile em cache a
+ * requisição falha e aparece o fundo) + camadas de análise. A hidrografia do
  * corredor baixada entra pelo source geojson `hydro` (camadas `hydro`/
  * `hydro-labels` já existentes); glifos são locais, então os rótulos não
- * dependem de rede. Não oferece satélite — os tiles Esri/OSM não são
- * redistribuídos.
+ * dependem de rede.
  */
 function offlineStyle(): StyleSpecification {
   return {
     version: 8,
     glyphs: GLYPHS,
-    sources: {},
+    sources: {
+      'rp-esri-imagery': {
+        type: 'raster',
+        tiles: [ESRI_TILE_URL],
+        tileSize: 256,
+        maxzoom: ESRI_MAX_ZOOM,
+        attribution: ESRI_ATTRIBUTION,
+      },
+    },
     layers: [{
       id: 'rp-offline-bg',
       type: 'background',
       paint: { 'background-color': '#0d2430' },
+    }, {
+      id: 'rp-base-imagery',
+      type: 'raster',
+      source: 'rp-esri-imagery',
     }],
   };
 }
