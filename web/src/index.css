@@ -348,11 +348,14 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
 .gps.active { color: var(--river); border-color: var(--river); }
 .gps.stale { color: var(--muted); }
 .gps-recenter { top: 252px; right: 18px; height: 36px; font-size: 12px; }
-.offline-mark { position: relative; display: inline-flex; }
-.offline-mark .icon { color: var(--sun); }
-.offline-mark [aria-expanded=true] { color: var(--sun); border-color: var(--sun); }
+.offline-mark { position: absolute; left: 18px; bottom: 82px; z-index: 2; }
+.offline-dot {
+  width: 34px; height: 34px; padding: 0; color: var(--sun);
+  display: flex; align-items: center; justify-content: center;
+}
+.offline-dot[aria-expanded=true] { color: var(--sun); border-color: var(--sun); }
 .offline-tip {
-  position: absolute; top: calc(100% + 8px); right: 0; z-index: 10;
+  position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 10;
   width: 230px; padding: 9px 12px; margin: 0;
   background: var(--base); border: 1px solid var(--line); border-radius: var(--radius);
   font-size: 12px; color: var(--sun); box-shadow: var(--shadow);

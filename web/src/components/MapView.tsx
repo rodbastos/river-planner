@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crosshair, Expand, Layers, Locate, LocateFixed, LocateOff, MapPin, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
+import { Crosshair, Expand, Layers, Locate, LocateFixed, LocateOff, MapPin, WifiOff, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
 import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
 import { loadView, saveView, SLOPE_WINDOWS, useStore } from '../store';
+import { useOnline } from '../lib/online';
 import { esriCaptureDate, getProvider, listProviders, offlineProvider } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
@@ -218,6 +219,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const [layers, setLayers] = useState(false);
   const rivers = useStore(s => s.rivers);
   const [layerStatus, setLayerStatus] = useState('');
+  const online = useOnline();
+  const [offlineTip, setOfflineTip] = useState(false);
   const coords = useRef<HTMLSpanElement>(null);
   const [captureDate, setCaptureDate] = useState<{ label: string;
     hydro?: { cota: number | null; vazao: number | null } | null } | null>(null);
@@ -753,7 +756,16 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       Localização negada — libere nas permissões do navegador.<X /></button>}
     {gps === 'unavailable' && <button className="toast" onClick={() => setGps('off')}>
       Geolocalização indisponível neste aparelho/contexto.<X /></button>}
-    {/* Sem internet: o aviso vira só o ícone WifiOff na TopBar (ver .offline-mark). */}
+    {/* Ícone discreto de offline no canto do mapa (o header já é cheio no celular). */}
+    {!online && <span className="offline-mark">
+      <button className="floating offline-dot"
+        title="Sem internet — telemetria, fotos novas e recálculos remotos indisponíveis"
+        aria-label="Sem internet" aria-expanded={offlineTip}
+        onClick={() => setOfflineTip(v => !v)}><WifiOff /></button>
+      {offlineTip && <p className="offline-tip" role="status">
+        Sem internet — telemetria ao vivo, fotos novas e recálculos remotos
+        ficam indisponíveis até a conexão voltar.</p>}
+    </span>}
     {picking && <button className="toast" onClick={() => useStore.setState({ picking: null })}>
       {picking === 'waypoint' ? 'Toque no mapa para adicionar marcadores' :
         `Toque no mapa para marcar o ${picking === 'putIn' ? 'put-in' : 'take-out'}`}<X /></button>}

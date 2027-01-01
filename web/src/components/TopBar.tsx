@@ -1,7 +1,5 @@
-import { useState } from 'react';
-import { ChartArea, Images, PanelLeft, RadioTower, WifiOff } from 'lucide-react';
+import { ChartArea, Images, PanelLeft, RadioTower } from 'lucide-react';
 import { useStore } from '../store';
-import { useOnline } from '../lib/online';
 import AuthButton from './AuthButton';
 import Logo from './Logo';
 import PlaceSearch from './PlaceSearch';
@@ -15,8 +13,6 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
   const chartMode = useStore((s) => s.chartMode);
   const setChartOpen = useStore((s) => s.setChartOpen);
   const hasPoints = useStore((s) => s.waypoints.length > 0 || !!s.putIn || !!s.takeOut);
-  const online = useOnline();
-  const [offlineTip, setOfflineTip] = useState(false);
 
   return (
     <header>
@@ -53,14 +49,6 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
             setChartOpen(true);
           } else setChartOpen(!chartOpen);
         }}><ChartArea /><span>Perfil</span></button>}
-      {!online && <span className="offline-mark">
-        <button className="icon" title="Sem internet — telemetria, fotos novas e recálculos remotos indisponíveis"
-          aria-label="Sem internet" aria-expanded={offlineTip}
-          onClick={() => setOfflineTip(v => !v)}><WifiOff /></button>
-        {offlineTip && <p className="offline-tip" role="status">
-          Sem internet — telemetria ao vivo, fotos novas e recálculos remotos
-          ficam indisponíveis até a conexão voltar.</p>}
-      </span>}
       <AuthButton />
     </header>
   );
