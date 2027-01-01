@@ -218,7 +218,6 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const [layers, setLayers] = useState(false);
   const rivers = useStore(s => s.rivers);
   const [layerStatus, setLayerStatus] = useState('');
-  const [online, setOnline] = useState(navigator.onLine);
   const coords = useRef<HTMLSpanElement>(null);
   const [captureDate, setCaptureDate] = useState<{ label: string;
     hydro?: { cota: number | null; vazao: number | null } | null } | null>(null);
@@ -669,14 +668,6 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   }, [route]);
 
   useEffect(() => {
-    const up = () => setOnline(true);
-    const down = () => setOnline(false);
-    window.addEventListener('online', up);
-    window.addEventListener('offline', down);
-    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
-  }, []);
-
-  useEffect(() => {
     const cancel = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       setLayers(false);
@@ -762,8 +753,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       Localização negada — libere nas permissões do navegador.<X /></button>}
     {gps === 'unavailable' && <button className="toast" onClick={() => setGps('off')}>
       Geolocalização indisponível neste aparelho/contexto.<X /></button>}
-    {!online && <div className="floating offline-flag">
-      Modo avião — telemetria, fotos novas e recálculos indisponíveis.</div>}
+    {/* Sem internet: o aviso vira só o ícone WifiOff na TopBar (ver .offline-mark). */}
     {picking && <button className="toast" onClick={() => useStore.setState({ picking: null })}>
       {picking === 'waypoint' ? 'Toque no mapa para adicionar marcadores' :
         `Toque no mapa para marcar o ${picking === 'putIn' ? 'put-in' : 'take-out'}`}<X /></button>}
