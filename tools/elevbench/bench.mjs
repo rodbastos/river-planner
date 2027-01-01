@@ -1,6 +1,6 @@
 /**
- * Benchmark de fontes de elevação — compara COPERNICUS_GLO30 e ALOS_AW3D30
- * com exatamente o mesmo pipeline de processamento (geo.ts + dem.py).
+ * Benchmark de elevação — roda o ALOS_AW3D30 com exatamente o mesmo
+ * pipeline de processamento do app (geo.ts + dem.py).
  *
  * Uso (na raiz do repo):
  *   node tools/elevbench/bench.mjs [--json] [rota.kml]
@@ -34,7 +34,7 @@ const SPOTS = [
   { id: 'D', lon: -44.12760, lat: -21.87144, note: 'trecho plano, falso positivo' },
 ];
 const SLOPE_WINDOWS_KM = [0.1, 0.2, 0.3, 0.5, 1, 2];
-const PROVIDERS = ['COPERNICUS_GLO30', 'ALOS_AW3D30'];
+const PROVIDERS = ['ALOS_AW3D30'];
 
 const { outputFiles } = await build({
   stdin: {
@@ -66,8 +66,8 @@ async function snapOnRioGrande(pt) {
   return c;
 }
 
-function sample(provider, payload) {
-  const out = execFileSync(PY, [SAMPLE, provider], {
+function sample(payload) {
+  const out = execFileSync(PY, [SAMPLE], {
     input: JSON.stringify(payload), cwd: ROOT, maxBuffer: 64 * 1024 * 1024,
   });
   return JSON.parse(out.toString('utf8'));
@@ -113,7 +113,7 @@ console.log(`${distKm.length} estações a cada 30 m`);
 const profiles = {};
 for (const source of PROVIDERS) {
   console.log(`\nAmostrando ${source}…`);
-  const sampled = sample(source, { coords });
+  const sampled = sample({ coords });
   const raw = sampled.elevations;
   const turn = distKm.indexOf(line.properties?.bho6?.upstreamFromKm);
   const paths = [], keys = [];
@@ -123,14 +123,14 @@ for (const source of PROVIDERS) {
   }
   const breakCells = {};
   if (paths.length) {
-    const { pixels } = sample(source, { paths });
+    const { pixels } = sample({ paths });
     if (pixels.length === paths.length) {
       keys.forEach((k, i) => { breakCells[k] = [pixels[2 * i], pixels[2 * i + 1]]; });
     }
   }
   profiles[source] = processProfile(line, {
     distKm, coords, raw, native: sampled.native, waterMask: sampled.waterMask,
-    sampleStepM: 30, breakCells, algoVersion: 2, elevationSource: source,
+    sampleStepM: 30, breakCells, algoVersion: 3,
   });
 }
 
@@ -149,7 +149,7 @@ for (const spot of spotKm) {
       if (d < best) { best = d; idx = i; }
     });
     const turn = p.upstreamFromKm == null ? -1 : distKm.indexOf(p.upstreamFromKm);
-    const breaks = breakDiagnostics(p.raw, distKm, turn, p.breakCells, source)
+    const breaks = breakDiagnostics(p.raw, distKm, turn, p.breakCells)
       .filter(b => Math.abs((distKm[b.index - 1] + distKm[b.index]) / 2 - distKm[idx]) <= 0.150 + 1e-8);
     const windows = SLOPE_WINDOWS_KM.map(w => {
       const s = slopeWindows(p, w)[idx];

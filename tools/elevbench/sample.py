@@ -1,7 +1,7 @@
-"""CLI de amostragem DEM para o benchmark de providers (bench.mjs).
+"""CLI de amostragem DEM para o benchmark (bench.mjs).
 
 Uso (rodar com o venv de functions/):
-  python tools/elevbench/sample.py <PROVIDER> < input.json > output.json
+  python tools/elevbench/sample.py < input.json > output.json
 
 input.json:
   {"coords": [[lon, lat], ...]}       -> {"elevations": [...], "native": [...],
@@ -20,10 +20,7 @@ import dem  # noqa: E402
 
 
 def main() -> None:
-    source = sys.argv[1] if len(sys.argv) > 1 else "COPERNICUS_GLO30"
-    provider = dem.PROVIDERS.get(source)
-    if provider is None:
-        sys.exit(f"Provider desconhecido: {source}. Opções: {list(dem.PROVIDERS)}")
+    provider = dem.ALOS_AW3D30
 
     data = json.load(sys.stdin)
     if "coords" in data:

@@ -1,14 +1,5 @@
 """DEM sampling via Cloud Optimized GeoTIFFs over HTTP range requests.
 
-Two providers share the same pipeline; each supplies its own tile URLs,
-geotransform, nodata and validity mask:
-
-COPERNICUS_GLO30 — https://copernicus-dem-30m.s3.amazonaws.com/
-  Copernicus_DSM_COG_10_S10_00_W047_00_DEM/Copernicus_DSM_COG_10_S10_00_W047_00_DEM.tif
-  Copernicus_DSM_COG_10_S10_00_W047_00_DEM/AUXFILES/Copernicus_DSM_COG_10_S10_00_W047_00_WBM.tif
-  The Water Body Mask (WBM) is a same-grid uint8 classification: 0 none,
-  1 ocean, 2 lake, 3 river. Classes 2 and 3 are edited water surfaces.
-
 ALOS_AW3D30 — JAXA Earth API COG collection (level 3 = 1°x1° tiles, 1 arcsec)
   https://s3.ap-northeast-1.wasabisys.com/je-pds/cog/v1/
     JAXA.EORC_ALOS.PRISM_AW3D30.v3.2_global/2021-02/3/
@@ -37,15 +28,13 @@ import rasterio
 from rasterio.errors import RasterioIOError
 from rasterio.windows import Window
 
-BUCKET = "https://copernicus-dem-30m.s3.amazonaws.com"
 ALOS_BASE = (
     "https://s3.ap-northeast-1.wasabisys.com/je-pds/cog/v1/"
     "JAXA.EORC_ALOS.PRISM_AW3D30.v3.2_global/2021-02/3"
 )
 
 # Mask classes considered water surfaces for the conditioned bilinear.
-# Copernicus WBM: 2 lake, 3 river. ALOS MSK low bits: 2 land water/low
-# correlation, 3 sea.
+# ALOS MSK low bits: 2 land water/low correlation, 3 sea.
 WBM_WATER = (2, 3)
 
 
@@ -60,20 +49,6 @@ class Provider(NamedTuple):
     has_invalid: bool                     # whether the mask can invalidate pixels
 
 
-def _stem(lat_deg: int, lon_deg: int) -> str:
-    lat_part = f"{'N' if lat_deg >= 0 else 'S'}{abs(lat_deg):02d}"
-    lon_part = f"{'E' if lon_deg >= 0 else 'W'}{abs(lon_deg):03d}"
-    return f"Copernicus_DSM_COG_10_{lat_part}_00_{lon_part}_00"
-
-
-def _tile_name(lat_deg: int, lon_deg: int) -> str:
-    return f"{BUCKET}/{_stem(lat_deg, lon_deg)}_DEM/{_stem(lat_deg, lon_deg)}_DEM.tif"
-
-
-def _wbm_name(lat_deg: int, lon_deg: int) -> str:
-    return f"{BUCKET}/{_stem(lat_deg, lon_deg)}_DEM/AUXFILES/{_stem(lat_deg, lon_deg)}_WBM.tif"
-
-
 def _alos_name(lat_deg: int, lon_deg: int, kind: str) -> str:
     west = f"{'E' if lon_deg >= 0 else 'W'}{abs(lon_deg):06.2f}"
     east = f"{'E' if lon_deg + 1 >= 0 else 'W'}{abs(lon_deg + 1):06.2f}"
@@ -81,18 +56,6 @@ def _alos_name(lat_deg: int, lon_deg: int, kind: str) -> str:
     north = f"{'N' if lat_deg + 1 >= 0 else 'S'}{abs(lat_deg + 1):05.2f}"
     return f"{ALOS_BASE}/{west}-{east}/{west}-{south}-{east}-{north}-{kind}.tiff"
 
-
-COPERNICUS_GLO30 = Provider(
-    id="COPERNICUS_GLO30",
-    label="Copernicus DEM 30m",
-    version="GLO-30",
-    dem_url=_tile_name,
-    mask_url=_wbm_name,
-    surface=lambda v: v,
-    # The WBM classifies surfaces; it carries no validity information.
-    invalid=lambda v: np.zeros(np.asarray(v).shape, dtype=bool),
-    has_invalid=False,
-)
 
 ALOS_AW3D30 = Provider(
     id="ALOS_AW3D30",
@@ -107,11 +70,8 @@ ALOS_AW3D30 = Provider(
     has_invalid=True,
 )
 
-PROVIDERS = {p.id: p for p in (COPERNICUS_GLO30, ALOS_AW3D30)}
-
-
 def tiles_for_points(points: list[tuple[float, float]],
-                     provider: Provider = COPERNICUS_GLO30) -> list[str]:
+                     provider: Provider = ALOS_AW3D30) -> list[str]:
     """Return the set of COG tile URLs needed to cover lon/lat points."""
     keys = {(math.floor(lat), math.floor(lon)) for lon, lat in points}
     return [provider.dem_url(lat, lon) for lat, lon in sorted(keys)]
@@ -181,7 +141,7 @@ def _path_pixels(path, provider: Provider):
                 yield key, r, c
 
 
-def path_cells(path: list[tuple[float, float]], provider: Provider = COPERNICUS_GLO30,
+def path_cells(path: list[tuple[float, float]], provider: Provider = ALOS_AW3D30,
                limit: int = 12):
     """DEM elevation and mask class of each distinct native cell on the path.
 
@@ -217,7 +177,7 @@ def path_cells(path: list[tuple[float, float]], provider: Provider = COPERNICUS_
 
 
 def _bilinear_sample(dataset, lon: float, lat: float, wbm=None,
-                     provider: Provider = COPERNICUS_GLO30) -> dict:
+                     provider: Provider = ALOS_AW3D30) -> dict:
     """Bilinear interpolation of the tile at lon/lat, conditioned on the mask.
 
     When the centre cell is marked as water, only neighbours of the same
@@ -280,7 +240,7 @@ def _bilinear_sample(dataset, lon: float, lat: float, wbm=None,
 
 
 def sample_points(points: list[tuple[float, float]],
-                  provider: Provider = COPERNICUS_GLO30) -> list[dict]:
+                  provider: Provider = ALOS_AW3D30) -> list[dict]:
     """Sample the provider's DEM for (lon, lat) points: conditioned bilinear
     elevation, native cell value and mask class per point."""
     results: list[dict] = [{"elev": None, "native": None, "wbm": None}] * len(points)
@@ -307,7 +267,7 @@ def sample_points(points: list[tuple[float, float]],
 
 
 def sample_elevations(points: list[tuple[float, float]],
-                      provider: Provider = COPERNICUS_GLO30) -> list[float | None]:
+                      provider: Provider = ALOS_AW3D30) -> list[float | None]:
     """Sample DEM elevations for a list of (lon, lat) tuples.
 
     Returns one elevation (meters) per point, or None when no data.

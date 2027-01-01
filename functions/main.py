@@ -1,8 +1,7 @@
 """River Planner — Firebase Cloud Functions (Python).
 
 Endpoints:
-  sample_elevation    — callable; samples a DEM provider along a route
-                        (Copernicus GLO-30 or ALOS AW3D30).
+  sample_elevation    — callable; samples the ALOS AW3D30 DEM along a route.
   telemetry_stations  — callable; estações telemétricas da ANA próximas à rota.
   telemetry_series    — callable; série adotada (cota/vazão/chuva) das estações.
 """
@@ -52,13 +51,7 @@ def _require_approved(req: https_fn.CallableRequest) -> None:
 def sample_elevation(req: https_fn.CallableRequest) -> dict:
     _require_approved(req)
 
-    source = (req.data or {}).get("source", "COPERNICUS_GLO30")
-    provider = dem.PROVIDERS.get(source) if isinstance(source, str) else None
-    if provider is None:
-        raise https_fn.HttpsError(
-            code=https_fn.FunctionsErrorCode.INVALID_ARGUMENT,
-            message=f"Unknown elevation source: {source!r}",
-        )
+    provider = dem.ALOS_AW3D30
 
     coords = (req.data or {}).get("coords")
     if not isinstance(coords, list) or not coords:

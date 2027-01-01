@@ -5,7 +5,7 @@ Planejador de expedições fluviais. Contexto e decisões em `plano.md`.
 ## Estrutura
 
 - `web/` — SPA React 18 + TypeScript + Vite + Tailwind v4 + MapLibre GL + ECharts + zustand + Firebase SDK.
-- `functions/` — Firebase Cloud Functions **Python** (`firebase_functions`, `rasterio` para Copernicus DEM COG via HTTP range requests).
+- `functions/` — Firebase Cloud Functions **Python** (`firebase_functions`, `rasterio` para ALOS DEM COG via HTTP range requests).
 - `firebase.json`, `firestore.rules` — hosting aponta para `web/dist`.
 
 ## Setup
@@ -58,19 +58,15 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   Camadas de análise ficam em sources próprios (`route`, `selection`, `points`, `hoverpt`, `kmmarks`,
   `slope`, `hydro`, `candidate`, `snap`, `others`) — troca de basemap não toca nelas (`styledata` re-adiciona).
 - **Elevação**: function callable `sample_elevation` (auth obrigatória) → `functions/dem.py`
-  amostra DEMs em COGs públicos via rasterio/vsicurl, com abstração `Provider` (`dem.PROVIDERS`)
-  selecionada pelo parâmetro `source` do callable (`COPERNICUS_GLO30` default | `ALOS_AW3D30`).
-  Providers: Copernicus DEM GLO-30 no bucket `copernicus-dem-30m` (S3; tiles
-  `Copernicus_DSM_COG_10_{S|N}{lat}_00_{W|E}{lon}_DEM.tif` + WBM em `AUXFILES/`) e ALOS AW3D30
+  amostra o DEM em COGs públicos via rasterio/vsicurl. Único provider: ALOS AW3D30
   v3.2 na coleção JAXA `JAXA.EORC_ALOS.PRISM_AW3D30.v3.2_global` (Wasabi `je-pds`, nível 3, tiles
   `.../2021-02/3/W045.00-W044.00/W045.00-S22.00-W044.00-S21.00-DSM.tiff` + `-MSK.tiff`).
-  Todos 1°×1°, bilinear, cache LRU de datasets. A máscara entra no condicionamento e na validade:
-  WBM 2/3 = água editada; MSK `& 3` = 2/3 = água/mar, `== 1` = nuvem/neve sem preenchimento
+  Tiles 1°×1°, bilinear, cache LRU de datasets. A máscara entra no condicionamento e na validade:
+  MSK `& 3` = 2/3 = água/mar, `== 1` = nuvem/neve sem preenchimento
   (pixel inválido → nodata), MSK ≥ 4 = void preenchido por outro DEM (válido). O campo `wbm`/`waterMask`
-  carrega o valor bruto da máscara (classe WBM ou byte MSK); o frontend normaliza com `maskClass`
-  (`msk & 3` no ALOS) e usa classes de artefact por provider (`MASK_ARTEFACT_CLASSES`).
-  Perfis guardam `elevationSource`/`elevationSourceVersion`; legados sem o campo = Copernicus.
-  Cache em memória por `route.line` × provider (WeakMap) permite alternar sem refazer consultas.
+  carrega o byte MSK bruto; o frontend normaliza com `maskClass` (`msk & 3`) e usa as classes
+  de artefact `MASK_ARTEFACT_CLASSES` (0/2). Perfis guardam `elevationSourceVersion`;
+  o bump de `PROFILE_ALGO_VERSION` para 3 invalidou perfis legados (Copernicus).
 - **Auth**: Google sign-in obrigatório. Function `sample_elevation` e regras do Firestore
   rejeitam anônimo/não-autenticado (`firebase.sign_in_provider != 'anonymous'`).
 - **Estado**: `web/src/store.ts` (zustand). Sincronização mapa↔gráfico via `hoverKm` (distância ao longo do rio).
@@ -203,7 +199,7 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   Docs salvos por uid anônimo antigo ficam órfãos — corrigir `ownerId` no console do Firestore.
 - v0.2 (não implementado): roteamento BHO6 (`cotrecho`/`nutrjus`), GeoPackage nacional.
 - KML de teste: `Tracados-Alto-Parnaiba.kml` (Riozinho→Parnaíba, ~118 km).
-- Benchmark de elevação: `tools/elevbench/bench.mjs` compara os providers nos pontos de validação
+- Benchmark de elevação: `tools/elevbench/bench.mjs` amostra o ALOS nos pontos de validação
   do Rio Grande, MG (quedas reais e falsos positivos conhecidos) — monta a rota na BHO6 local,
   amostra via `tools/elevbench/sample.py` (venv de `functions/`) e gera `report.txt`/`report.json`.
 
@@ -231,11 +227,17 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   bho6/osm fora do pré-cache, glifos `Noto Sans Regular` locais em
   `public/fonts/` para rótulos offline). Pacotes no IndexedDB `ygara-offline`
   (`lib/offline.ts`, chave `${uid}:${expId}`): payload + hidrografia do corredor
-  via `hydro('view')` (margem `corridorMarginKm` ~10%/5 km), versão por
-  `updatedAt`; botão "Baixar p/ offline" no RouteManager (só dono). A lista de
-  `/app` mostra os pacotes baixados (badge "offline") mesmo sem rede.
-  Mapa offline = `offlineProvider` (fundo escuro + hidro baixada no source
-  `hydro` — sem satélite).
+  via `hydro('view')` (margem `corridorMarginKm` ~10%/5 km) + tiles Esri do
+  corredor (`corridorTiles`, margem ~4 km, zooms 9–13 adaptivos ao teto de 900
+  tiles, gravados no cache `ygara-basemap` que o runtimeCaching do SW serve) —
+  **pré-download de tiles Esri é zona cinzenta nos termos da Esri** (cache
+  temporário é permitido; volume questionável — decisão do dono da chave).
+  Se o doc salvo não tem `profileJson` (salvo antes do cálculo), o pacote usa
+  o perfil da sessão (`opts.profile`). Versão por `updatedAt`; botão "Baixar
+  p/ offline" no RouteManager (só dono) com progresso hidrografia/imagens.
+  A lista de `/app` mostra os pacotes baixados (badge "offline") mesmo sem rede.
+  Mapa offline = `offlineProvider` (fundo escuro + raster Esri do cache —
+  tile ausente falha transparente — + hidro baixada no source `hydro`).
 - **GPS**: botão no MapView, só fora do modo leitura (`watchPosition`, source
   `gps`, círculo de precisão, leitura velha fica cinza; `clearWatch` ao
   desligar/desmontar/trocar rota).

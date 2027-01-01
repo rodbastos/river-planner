@@ -4,7 +4,7 @@ import lineSliceAlong from '@turf/line-slice-along';
 import { featureCollection, lineString, point } from '@turf/helpers';
 import { Geodesic } from 'geographiclib-geodesic';
 import type { Feature, LineString } from 'geojson';
-import type { BreakSide, ElevationProfile, ElevationSource, LonLat, RouteMetrics } from '../types';
+import type { BreakSide, ElevationProfile, LonLat, RouteMetrics } from '../types';
 import type { HydroInfo } from './hydro';
 
 const ellipsoid = new Geodesic.Geodesic(6378137, 1 / 298.257222101);
@@ -174,30 +174,22 @@ function median(values: number[]) {
 export const MIN_MEDIAN_DROP_M = 3;
 export const MIN_PIXEL_GAP_M = 2;
 /** Version of the conditioning pipeline; stale profiles are resampled. */
-export const PROFILE_ALGO_VERSION = 2;
+export const PROFILE_ALGO_VERSION = 3;
 
-export const ELEVATION_SOURCES: Record<ElevationSource, { label: string; version: string }> = {
-  COPERNICUS_GLO30: { label: 'Copernicus DEM 30m', version: 'GLO-30' },
-  ALOS_AW3D30: { label: 'ALOS AW3D30', version: 'v3.2' },
-};
+export const ELEVATION_SOURCE = { label: 'ALOS AW3D30', version: 'v3.2' };
 
-export function elevationSourceLabel(p?: Pick<ElevationProfile, 'elevationSource' | 'elevationSourceVersion'> | null) {
-  const src = ELEVATION_SOURCES[p?.elevationSource ?? 'COPERNICUS_GLO30'];
-  return `${src.label} ${p?.elevationSourceVersion ?? src.version}`;
+export function elevationSourceLabel(p?: Pick<ElevationProfile, 'elevationSourceVersion'> | null) {
+  return `${ELEVATION_SOURCE.label} ${p?.elevationSourceVersion ?? ELEVATION_SOURCE.version}`;
 }
 
-/** Surface class of a provider mask value: the ALOS MSK byte keeps it in
- * the low 2 bits; the Copernicus WBM is the class itself. */
-function maskClass(v: number, source: ElevationSource) {
-  return source === 'ALOS_AW3D30' ? v & 3 : v;
+/** Surface class of a mask value: the ALOS MSK byte keeps it in the low 2 bits. */
+function maskClass(v: number) {
+  return v & 3;
 }
 
 /** Transitions between these surface classes flag a candidate as a possible
- * DEM edit artefact: WBM none↔river, MSK valid↔land-water. */
-const MASK_ARTEFACT_CLASSES: Record<ElevationSource, number[]> = {
-  COPERNICUS_GLO30: [0, 3],
-  ALOS_AW3D30: [0, 2],
-};
+ * DEM edit artefact: MSK valid↔land-water. */
+const MASK_ARTEFACT_CLASSES = [0, 2];
 
 export interface BreakInfo {
   index: number;
@@ -302,28 +294,27 @@ function sideCells(side: BreakSide | null | undefined) {
 
 /** Persistent surface class on one side: a run of >= 3 consecutive distinct
  * cells of the same class anywhere along the path. */
-function sideClass(side: BreakSide | null | undefined, source: ElevationSource) {
+function sideClass(side: BreakSide | null | undefined) {
   const w = side?.wbm;
   if (!w) return null;
   for (let i = 0; i + 3 <= w.length; i++) {
     if (w[i] == null) continue;
-    const cls = maskClass(w[i]!, source);
-    if (w[i + 1] != null && maskClass(w[i + 1]!, source) === cls &&
-        w[i + 2] != null && maskClass(w[i + 2]!, source) === cls) return cls;
+    const cls = maskClass(w[i]!);
+    if (w[i + 1] != null && maskClass(w[i + 1]!) === cls &&
+        w[i + 2] != null && maskClass(w[i + 2]!) === cls) return cls;
   }
   return null;
 }
 
 export function validatedBreaks(raw: ElevationProfile['raw'], d: number[], turn: number,
-  cells: ElevationProfile['breakCells'],
-  source: ElevationSource = 'COPERNICUS_GLO30'): BreakInfo[] {
+  cells: ElevationProfile['breakCells']): BreakInfo[] {
   return breakCandidates(raw, d, turn).flatMap(({ index, high, low, medianDrop }): BreakInfo[] => {
     const [upSide, downSide] = cells?.[index] ?? [];
     const up = sideCells(upSide), down = sideCells(downSide);
-    const upClass = sideClass(up, source), downClass = sideClass(down, source);
+    const upClass = sideClass(up), downClass = sideClass(down);
     const artefact = upClass != null && downClass != null && upClass !== downClass
-      && MASK_ARTEFACT_CLASSES[source].includes(upClass)
-      && MASK_ARTEFACT_CLASSES[source].includes(downClass);
+      && MASK_ARTEFACT_CLASSES.includes(upClass)
+      && MASK_ARTEFACT_CLASSES.includes(downClass);
     const base = { index, high, low, medianDrop, artefact };
     if (!up || !down) {
       return [{ ...base, pixelGap: null, status: 'rejected' as const, reason: 'pixels indisponíveis' }];
@@ -338,8 +329,7 @@ export function validatedBreaks(raw: ElevationProfile['raw'], d: number[], turn:
 /** Fit each leg in flow order. A local Theil-Sen line rejects isolated DEM
  * spikes without flattening the endpoints of a constant gradient. */
 export function processElevations(raw: ElevationProfile['raw'], turn = -1,
-  distances = raw.map((_, i) => i * SAMPLE_STEP_M / 1000), cells?: ElevationProfile['breakCells'],
-  source: ElevationSource = 'COPERNICUS_GLO30'): number[] {
+  distances = raw.map((_, i) => i * SAMPLE_STEP_M / 1000), cells?: ElevationProfile['breakCells']): number[] {
   const filled = raw.map(v => v ?? NaN);
   let last = -1;
   for (let i = 0; i < filled.length; i++) {
@@ -383,7 +373,7 @@ export function processElevations(raw: ElevationProfile['raw'], turn = -1,
     blocks.forEach((b, i) => fit.fill(b.mean, b.start, blocks[i + 1]?.start ?? fit.length));
     return fit;
   }
-  const confirmed = validatedBreaks(raw, distances, turn, cells, source).filter(b => b.status === 'confirmed');
+  const confirmed = validatedBreaks(raw, distances, turn, cells).filter(b => b.status === 'confirmed');
   function leg(values: number[], d: number[], breaks: { index: number; high: number; low: number }[]) {
     if (!breaks.length) return segment(values, d);
     const result: number[] = [];
@@ -416,11 +406,11 @@ export function processProfile(line: Feature<LineString>, p: Omit<ElevationProfi
   const upstreamFromKm = line.properties?.bho6?.upstreamFromKm;
   // Explicit fields discard legacy lateral minima when restoring a saved profile.
   const { distKm, coords, raw, native, waterMask, sampleStepM, breakCells, algoVersion,
-    elevationSource, elevationSourceVersion } = p;
+    elevationSourceVersion } = p;
   const turn = distKm.indexOf(upstreamFromKm);
-  const smooth = processElevations(raw, turn, distKm, breakCells, elevationSource);
+  const smooth = processElevations(raw, turn, distKm, breakCells);
   return { distKm, coords, raw, native, waterMask, sampleStepM, upstreamFromKm, smooth,
-    breakCells, algoVersion, elevationSource, elevationSourceVersion };
+    breakCells, algoVersion, elevationSourceVersion };
 }
 
 /** Slide a full-length window at the ends instead of amplifying noise over
@@ -534,9 +524,8 @@ export function slopeFeatures(
 
 /** Every interval that looked like a break candidate, with the verdict. */
 export function breakDiagnostics(raw: ElevationProfile['raw'], d: number[], turn: number,
-  cells: ElevationProfile['breakCells'],
-  source: ElevationSource = 'COPERNICUS_GLO30'): BreakInfo[] {
-  const judged = new Map(validatedBreaks(raw, d, turn, cells, source).map(b => [b.index, b]));
+  cells: ElevationProfile['breakCells']): BreakInfo[] {
+  const judged = new Map(validatedBreaks(raw, d, turn, cells).map(b => [b.index, b]));
   const slices = turn < 0
     ? [{ raw, d, flip: 1 }]
     : [{ raw: raw.slice(0, turn + 1), d: d.slice(0, turn + 1), flip: 1 },
@@ -563,8 +552,8 @@ export function profileDiagnosticsCsv(profile: ElevationProfile,
   windows = [0.1, 0.2, 0.3, 0.5, 1, 2, 5, 10, 20]): string {
   const { distKm, coords, raw, native, waterMask, smooth, upstreamFromKm } = profile;
   const turn = upstreamFromKm == null ? -1 : distKm.indexOf(upstreamFromKm);
-  const breaks = new Map(breakDiagnostics(raw, distKm, turn, profile.breakCells,
-    profile.elevationSource ?? 'COPERNICUS_GLO30').map(b => [b.index, b]));
+  const breaks = new Map(breakDiagnostics(raw, distKm, turn, profile.breakCells)
+    .map(b => [b.index, b]));
   const slopes = windows.map(w => slopeWindows(profile, w).map(s => s.slope));
   const num = (v: number | null | undefined, digits = 2) =>
     v == null || Number.isNaN(v) ? '' : v.toFixed(digits);
@@ -575,7 +564,7 @@ export function profileDiagnosticsCsv(profile: ElevationProfile,
     return [
       num(km, 3), num(coords[i]?.[0], 6), num(coords[i]?.[1], 6), num(native?.[i]),
       num(raw[i]), num(waterMask?.[i] ?? null, 0), num(b?.medianDrop), num(b?.pixelGap),
-      b?.status ?? '', b?.reason ?? '', b ? (b.artefact ? 'wbm0-3' : '') : '',
+      b?.status ?? '', b?.reason ?? '', b ? (b.artefact ? 'msk0-2' : '') : '',
       num(smooth[i]), ...slopes.map(s => num(s[i])),
     ].join(',');
   });

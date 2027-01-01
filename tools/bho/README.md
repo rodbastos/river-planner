@@ -2,7 +2,7 @@
 
 Python 3.10+ na raiz do projeto, com `data/geoft_bho_trecho_drenagem.gpkg`
 da ANA (BHO6 6.2.4, EPSG:4674). A base abre somente para leitura.
-O motor calcula a geometria; a elevacao continua no Copernicus DEM GLO-30
+O motor calcula a geometria; a elevacao continua no ALOS AW3D30
 via `functions/dem.py`, sem chamadas de rede nestes comandos.
 
 ```bash

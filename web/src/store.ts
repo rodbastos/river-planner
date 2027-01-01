@@ -19,7 +19,7 @@ import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profil
 import type { BridgeCrossing } from './lib/bridges';
 import type { SharedExpedition } from './lib/expeditions';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
-import type { BreakSide, ChartMode, ElevationProfile, ElevationSource, GeoPhoto, LonLat, RouteData, TelemetrySample, TelemetryStation, TelemetryStats, TrackImport, Waypoint } from './types';
+import type { BreakSide, ChartMode, ElevationProfile, GeoPhoto, LonLat, RouteData, TelemetrySample, TelemetryStation, TelemetryStats, TrackImport, Waypoint } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
 const VIEW_KEY = 'river-planner:view:v1';
@@ -34,8 +34,6 @@ export const GMAPS_SEARCH_LIMIT = 4800;
 export const GMAPS_MEDIA_LIMIT = 950;
 // Places busca num raio fixo e pequeno — o seletor do painel vale só pro Commons.
 const GMAPS_RADIUS_M = 250;
-
-const ELEVATION_SOURCE_IDS: ElevationSource[] = ['COPERNICUS_GLO30', 'ALOS_AW3D30'];
 
 function loadHiddenSet(key: string) {
   try {
@@ -57,7 +55,7 @@ function loadLayers() {
   const defaults = {
     providerId: getProvider().id, rivers: false, showLabels: false,
     slopeLayer: false, slopeScale: 'absolute' as SlopeScale, slopeWindowKm: 5,
-    elevationSource: 'COPERNICUS_GLO30' as ElevationSource, markers: true,
+    markers: true,
   };
   try {
     const saved = JSON.parse(localStorage.getItem(LAYER_KEY) ?? '{}');
@@ -70,8 +68,6 @@ function loadLayers() {
       slopeLayer: saved.slopeLayer === true,
       slopeScale: saved.slopeScale === 'relative' ? 'relative' as const : defaults.slopeScale,
       slopeWindowKm: SLOPE_WINDOWS.find(w => w === saved.slopeWindowKm) ?? defaults.slopeWindowKm,
-      elevationSource: ELEVATION_SOURCE_IDS.includes(saved.elevationSource)
-        ? saved.elevationSource as ElevationSource : defaults.elevationSource,
     };
   } catch {
     return defaults;
@@ -258,7 +254,6 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setSlopeWindowKm: (v: number) => void;
   setSlopeLayer: (v: boolean) => void;
   setSlopeScale: (v: SlopeScale) => void;
-  setElevationSource: (v: ElevationSource) => void;
   setShowLabels: (v: boolean) => void;
   setChartMode: (v: ChartMode) => void;
   setChartOpen: (v: boolean) => void;
@@ -322,13 +317,6 @@ const userPhotosCache = new Map<string, GeoPhoto[]>();
 const gmapsCache = new Map<string, Promise<GeoPhoto[]>>();
 // ~11 m de precisão: re-snap/reimport do mesmo ponto reusa o cache.
 const gmapsKey = (p: LonLat) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
-// Perfis por provider para a mesma geometria — alternar a fonte não repete a consulta.
-const profileCache = new WeakMap<Feature<LineString>, Map<ElevationSource, ElevationProfile>>();
-function cacheProfile(line: Feature<LineString>, source: ElevationSource, p: ElevationProfile) {
-  let m = profileCache.get(line);
-  if (!m) profileCache.set(line, m = new Map());
-  m.set(source, p);
-}
 let imagesReq = 0;
 let profileReq = 0;
 let request = 0;
@@ -373,8 +361,6 @@ export const useStore = create<AppState>((set, get) => ({
   hiddenBridges: loadHiddenSet(HIDDEN_BRIDGES_KEY),
   gmapsUsage: null,
   ...bootLayers,
-  // O provider do perfil restaurado manda; sem perfil, a última fonte usada.
-  elevationSource: bootSession?.profile?.elevationSource ?? bootLayers.elevationSource,
   chartMode: 'elevation',
   chartOpen: true,
   sidebarOpen: true,
@@ -385,20 +371,6 @@ export const useStore = create<AppState>((set, get) => ({
   setSlopeWindowKm: (v) => set({ slopeWindowKm: v }),
   setSlopeLayer: (v) => set({ slopeLayer: v }),
   setSlopeScale: (v) => set({ slopeScale: v }),
-  setElevationSource: (v) => {
-    if (v === get().elevationSource) return;
-    const { route, profile } = get();
-    // Guarda o perfil atual antes de trocar — voltar à fonte não refaz a consulta.
-    if (route && profile) {
-      cacheProfile(route.line, profile.elevationSource ?? 'COPERNICUS_GLO30', profile);
-    }
-    const cached = route ? profileCache.get(route.line)?.get(v) ?? null : null;
-    // Invalida fetches em andamento de outra fonte; com cache o spinner some já.
-    profileReq++;
-    set({ elevationSource: v, profileError: null,
-      profileLoading: !!(route && !cached), ...(route ? { profile: cached } : {}) });
-    if (route && !cached) void get().fetchProfile();
-  },
   setShowLabels: (v) => set({ showLabels: v }),
   setChartMode: (v) => {
     set({ chartMode: v });
@@ -807,11 +779,7 @@ export const useStore = create<AppState>((set, get) => ({
       osmNotice: 'Traçado atualizado com o OpenStreetMap.' });
     await get().fetchProfile();
   },
-  setProfile: (p) => {
-    const { route } = get();
-    if (route && p) cacheProfile(route.line, p.elevationSource ?? 'COPERNICUS_GLO30', p);
-    set({ profile: p, ...(p ? { elevationSource: p.elevationSource ?? get().elevationSource } : {}) });
-  },
+  setProfile: (p) => set({ profile: p }),
 
   importTrack: (name, text) => {
     if (!get().readOnly) get().loadImport(parseTrackFile(name, text));
@@ -838,16 +806,15 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   fetchProfile: async () => {
-    const { route, elevationSource } = get();
+    const { route } = get();
     if (!route || get().readOnly) return;
-    const source = elevationSource;
     const req = ++profileReq;
     set({ profileLoading: true, profileError: null });
     try {
       let version: string | undefined;
       async function sample(points: LonLat[]) {
         if (!fns) throw new Error('Firebase unavailable');
-        const call = httpsCallable<{ coords: LonLat[]; source: ElevationSource }, {
+        const call = httpsCallable<{ coords: LonLat[] }, {
           elevations: ElevationProfile['raw'];
           native?: ElevationProfile['native'];
           waterMask?: ElevationProfile['waterMask'];
@@ -858,7 +825,7 @@ export const useStore = create<AppState>((set, get) => ({
         const mask: NonNullable<ElevationProfile['waterMask']> = [];
         // The callable accepts at most 20,000 coordinates per request.
         for (let i = 0; i < points.length; i += 20_000) {
-          const res = await call({ coords: points.slice(i, i + 20_000), source });
+          const res = await call({ coords: points.slice(i, i + 20_000) });
           if (get().route !== route) throw new Error('Route changed');
           version ??= res.data.version;
           values.push(...res.data.elevations);
@@ -882,9 +849,9 @@ export const useStore = create<AppState>((set, get) => ({
       const breakCells: NonNullable<ElevationProfile['breakCells']> = {};
       if (paths.length && fns) {
         try {
-          const call = httpsCallable<{ coords: LonLat[]; pixelPathLengths: number[]; source: ElevationSource },
+          const call = httpsCallable<{ coords: LonLat[]; pixelPathLengths: number[] },
             { pixels?: (BreakSide | null)[] }>(fns, 'sample_elevation', { timeout: 60_000 });
-          const res = await call({ coords: paths.flat(), pixelPathLengths: paths.map(p => p.length), source });
+          const res = await call({ coords: paths.flat(), pixelPathLengths: paths.map(p => p.length) });
           const pixels = res.data.pixels ?? [];
           // An old function build returns elevations here; only store real cells.
           if (pixels.length === paths.length) {
@@ -895,9 +862,7 @@ export const useStore = create<AppState>((set, get) => ({
       }
       const profile = processProfile(route.line, { distKm, coords, raw, native, waterMask: mask,
         sampleStepM: SAMPLE_STEP_M, breakCells, algoVersion: PROFILE_ALGO_VERSION,
-        elevationSource: source, elevationSourceVersion: version });
-      cacheProfile(route.line, source, profile);
-      // Uma resposta tardia fica no cache, mas não vira o perfil ativo.
+        elevationSourceVersion: version });
       if (req !== profileReq || get().route !== route) return;
       set({ profile, profileLoading: false });
     } catch (e) {
@@ -977,20 +942,18 @@ export const useStore = create<AppState>((set, get) => ({
         updatedAtMs: exp.updatedAtMs ?? exp.updatedAt?.toMillis() ?? null,
       },
       offlineHydro: hydroData ?? null,
-      ...(profile ? { elevationSource: profile.elevationSource ?? 'COPERNICUS_GLO30' } : {}),
     });
   },
 }));
 
 useStore.subscribe((state, prev) => {
-  const { providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm, elevationSource, markers } = state;
+  const { providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm, markers } = state;
   if (providerId === prev.providerId && rivers === prev.rivers && showLabels === prev.showLabels &&
       slopeLayer === prev.slopeLayer && slopeScale === prev.slopeScale &&
-      slopeWindowKm === prev.slopeWindowKm && elevationSource === prev.elevationSource &&
-      markers === prev.markers) return;
+      slopeWindowKm === prev.slopeWindowKm && markers === prev.markers) return;
   try {
     localStorage.setItem(LAYER_KEY, JSON.stringify({
-      providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm, elevationSource, markers,
+      providerId, rivers, showLabels, slopeLayer, slopeScale, slopeWindowKm, markers,
     }));
   } catch {
     // Keep the controls usable when browser storage is blocked or full.

@@ -88,8 +88,6 @@ p { margin-top: 12px; line-height: 1.65; overflow-wrap: anywhere; }
 .field input::placeholder { color: #90a6b4; }
 .confirm { display: none; color: var(--river); }
 .field:focus-within input:not(:placeholder-shown) + .confirm { display: flex; }
-.elev-source { display: grid; gap: 5px; margin-top: 14px; font-size: 12px; color: var(--muted); }
-.elev-source select { color: var(--ink); font-size: 12px; }
 dl > div { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; }
 dt { color: var(--muted); }
 dd { font-family: var(--mono); }

@@ -70,7 +70,7 @@ class DemTest(unittest.TestCase):
     def test_path_cells_reports_elevation_and_class(self):
         dem_mem, dem_tile = tiny_tile(np.arange(25).reshape(5, 5))
         wbm_mem, wbm_tile = tiny_wbm((np.arange(25) % 4).reshape(5, 5))
-        urls = {dem._tile_name(0, 0): dem_tile}
+        urls = {ALOS_AW3D30.dem_url(0, 0): dem_tile}
         def open_any(url):
             return urls.get(url) or wbm_tile
         with dem_mem, wbm_mem, patch.object(dem, "_open_tile", side_effect=open_any):

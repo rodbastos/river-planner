@@ -13,15 +13,10 @@ export interface RouteData {
   source: 'imported' | 'bho6' | 'edited';
 }
 
-/** DEM provider that produces an elevation profile. */
-export type ElevationSource = 'COPERNICUS_GLO30' | 'ALOS_AW3D30';
-
 export interface ElevationProfile {
   /** Legacy profiles were sampled every 250 m. */
   sampleStepM?: number;
-  /** Provider that produced this profile; absent = legacy Copernicus. */
-  elevationSource?: ElevationSource;
-  /** Provider dataset version reported by the backend. */
+  /** DEM dataset version reported by the backend. */
   elevationSourceVersion?: string;
   /** Distance at which a downstream route turns upstream (zero for all-upstream). */
   upstreamFromKm?: number;
@@ -33,8 +28,7 @@ export interface ElevationProfile {
   raw: (number | null)[];
   /** Nearest native DEM cell per station, unsmoothed. */
   native?: (number | null)[];
-  /** Provider surface mask per station: Copernicus WBM class (0 none,
-   * 1 ocean, 2 lake, 3 river) or the raw ALOS MSK byte. */
+  /** Raw ALOS MSK byte per station (surface class in the low 2 bits). */
   waterMask?: (number | null)[];
   /** Native cells collected around break candidates, keyed by right index. */
   breakCells?: Record<number, [BreakSide | null, BreakSide | null]>;
@@ -46,7 +40,7 @@ export interface ElevationProfile {
 
 export interface BreakSide {
   elev: number[] | null;
-  /** Provider mask value per cell (Copernicus WBM class or ALOS MSK byte). */
+  /** Raw ALOS MSK byte per cell. */
   wbm: number[] | null;
 }
 
