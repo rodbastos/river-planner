@@ -223,17 +223,22 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   URL: `VITE_EXPEDITION_GET_URL` (gen2 .run.app) ou fallback
   `us-central1-<project>.cloudfunctions.net/expedition_get`.
 - **Sessão**: isolada por conta — `river-planner:session:v1:{uid|anon}`
-  (`setSessionUser`); modo leitura (`readOnly` na store) nunca grava sessão e
-  bloqueia mutações (setPoints, marcadores, fetchProfile, bridges, routing).
+  (`setSessionUser`); `LAST_UID` guarda a última conta autorizada (apagada só no
+  logout explícito via `clearSessionUser`) e resolve a cópia offline em `/e/:id`
+  sem rede. Modo leitura (`readOnly` na store) nunca grava sessão e bloqueia
+  mutações (setPoints, marcadores, fetchProfile, bridges, routing).
 - **Offline/PWA**: `vite-plugin-pwa` (generateSW, navigateFallback `/index.html`,
   bho6/osm fora do pré-cache, glifos `Noto Sans Regular` locais em
   `public/fonts/` para rótulos offline). Pacotes no IndexedDB `ygara-offline`
   (`lib/offline.ts`, chave `${uid}:${expId}`): payload + hidrografia do corredor
-  via `hydro('view')`, versão por `updatedAt`; botão "Baixar p/ offline" no
-  RouteManager (só dono). Mapa offline = `offlineProvider` (fundo escuro +
-  hidro baixada no source `hydro` — sem satélite).
-- **GPS**: botão no MapView (`watchPosition`, source `gps`, círculo de precisão,
-  leitura velha fica cinza; `clearWatch` ao desligar/desmontar/trocar rota).
+  via `hydro('view')` (margem `corridorMarginKm` ~10%/5 km), versão por
+  `updatedAt`; botão "Baixar p/ offline" no RouteManager (só dono). A lista de
+  `/app` mostra os pacotes baixados (badge "offline") mesmo sem rede.
+  Mapa offline = `offlineProvider` (fundo escuro + hidro baixada no source
+  `hydro` — sem satélite).
+- **GPS**: botão no MapView, só fora do modo leitura (`watchPosition`, source
+  `gps`, círculo de precisão, leitura velha fica cinza; `clearWatch` ao
+  desligar/desmontar/trocar rota).
 - **Testes**: `web/rules.test.mjs` (`@firebase/rules-unit-testing`, exige
   `firebase emulators:start --only firestore`); `node --test routing.test.mjs`
   continua cobrindo rede/geo.
