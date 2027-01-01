@@ -1,18 +1,49 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
-import { CircleUserRound, Waves } from 'lucide-react';
+import { Check, Download, Globe } from 'lucide-react';
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { useAccess } from '../lib/access';
+import Logo from '../components/Logo';
+import Landscape from '../components/Landscape';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+// iOS/iPadOS nunca disparam beforeinstallprompt — a instalação é manual.
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+  (/mac/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
 /**
- * Home pública do Ygara: apresentação e entrada com Google. Cadastro é
- * aberto — qualquer conta Google com e-mail verificado entra direto no
- * planejador. O mesmo texto está pré-renderizado no index.html.
+ * Home pública do Ygara: apresentação e escolha entre usar no navegador
+ * (entrada com Google — cadastro aberto a qualquer e-mail verificado) ou
+ * instalar como app (PWA). O mesmo texto está pré-renderizado no index.html.
  */
 export default function HomeEntry() {
   const { user, loading, invite } = useAccess();
   const [busy, setBusy] = useState(false);
+  const deferred = useRef<BeforeInstallPromptEvent | null>(null);
+  const [installed, setInstalled] = useState(false);
+  const [installTip, setInstallTip] = useState(false);
+
+  useEffect(() => {
+    const standalone = matchMedia('(display-mode: standalone)').matches ||
+      (navigator as { standalone?: boolean }).standalone === true;
+    if (standalone) setInstalled(true);
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      deferred.current = e as BeforeInstallPromptEvent;
+    };
+    const onDone = () => { setInstalled(true); deferred.current = null; };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onDone);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onDone);
+    };
+  }, []);
 
   if (!loading && user && invite === 'approved') {
     return <Navigate to="/app" replace />;
@@ -26,34 +57,57 @@ export default function HomeEntry() {
     finally { setBusy(false); }
   }
 
+  // Com prompt nativo disponível abre a caixa de instalação do navegador;
+  // sem ele (iOS, Firefox, prompt já recusado) mostra o passo a passo.
+  async function install() {
+    const ev = deferred.current;
+    if (!ev) { setInstallTip(v => !v); return; }
+    deferred.current = null;
+    try {
+      await ev.prompt();
+      const { outcome } = await ev.userChoice;
+      if (outcome === 'accepted') setInstalled(true);
+    } catch { /* navegador sem userChoice */ }
+  }
+
   return <main className="home">
+    <div className="home-hero"><Landscape /></div>
     <div className="home-card">
-      <div className="brand"><Waves /><span>Y<strong>gara</strong></span></div>
+      <div className="brand"><Logo /><span>Y<strong>gara</strong></span></div>
       <h1>Planeje e navegue expedições nos rios do Brasil</h1>
       <p>
-        O Ygara monta o traçado da sua descida ou subida pela rede hidrográfica
-        da ANA (BHO6), estima o perfil de elevação e a declividade trecho a
-        trecho, registra corredeiras, acampamentos e pontos de apoio como
-        marcadores e compartilha tudo por um link — pronto para abrir offline
-        e acompanhar o GPS no rio.
+        O Ygara traça o caminho da sua descida ou subida sobre o mapa dos
+        rios, mostra onde a correnteza aperta e guarda corredeiras,
+        acampamentos e pontos de apoio. Depois é só mandar o link para quem
+        vai junto — e levar tudo no bolso, mesmo sem sinal.
       </p>
       <ul className="home-feats">
-        <li>Traçado automático pela BHO6 com ajuste pelo OpenStreetMap</li>
-        <li>Perfil de elevação, declividade e telemetria das estações da ANA</li>
-        <li>Marcadores, fotos e exportação KML para o GPS da embarcação</li>
-        <li>Link de leitura para quem vai junto — e cópia própria com um toque</li>
-        <li>Pacote offline e posição no mapa mesmo sem sinal no rio</li>
+        <li>Trace o trajeto de embarque a desembarque com poucos toques</li>
+        <li>Veja onde o rio corre mais e o nível da água nas estações</li>
+        <li>Marque corredeiras, acampamentos e fotos ao longo do caminho</li>
+        <li>Compartilhe por link — cada um vê tudo e leva a própria cópia</li>
+        <li>Baixe a expedição e siga sua posição no mapa mesmo sem internet</li>
       </ul>
       {loading ? <p role="status">Verificando sessão…</p> : <>
-        {!user && <button className="primary" disabled={busy} onClick={() => void signIn()}>
-          <CircleUserRound />Entrar com Google
-        </button>}
+        <div className="home-actions">
+          <button className="primary" disabled={busy} onClick={() => void signIn()}>
+            <Globe />Usar no navegador
+          </button>
+          <button className="btn" disabled={installed} onClick={() => void install()}>
+            {installed ? <><Check />App instalado</> : <><Download />Baixar o app</>}
+          </button>
+        </div>
+        {installTip && !installed && <p className="install-tip">
+          {isIOS
+            ? 'Para instalar: abra esta página no Safari, toque em Compartilhar e depois em «Adicionar à Tela de Início».'
+            : 'Para instalar: abra o menu do navegador e toque em «Instalar app» ou «Adicionar à tela inicial».'}
+        </p>}
         {user && invite !== 'approved' &&
           <p role="alert">Sua conta Google precisa de um e-mail verificado para usar o Ygara.</p>}
       </>}
       <p className="muted">
-        Recebeu o link de uma expedição? Abra-o direto — dá para explorar o
-        mapa, o perfil e os marcadores sem entrar.
+        No navegador, a entrada é com sua conta Google. Recebeu o link de uma
+        expedição? Abra direto — dá para ver o mapa e os pontos sem entrar.
       </p>
     </div>
   </main>;

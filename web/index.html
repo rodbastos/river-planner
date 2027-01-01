@@ -4,38 +4,86 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Ygara — Planeje e navegue expedições nos rios do Brasil</title>
-    <meta name="description" content="O Ygara planeja expedições fluviais no Brasil: traçado pela hidrografia da ANA (BHO6), perfil de elevação e declividade, marcadores de corredeiras e acampamentos, telemetria, compartilhamento por link e pacote offline com GPS no mapa." />
+    <meta name="description" content="Trace sua expedição de embarque a desembarque sobre os rios do Brasil, veja onde a correnteza aperta, marque corredeiras e acampamentos, compartilhe por link e navegue com o GPS mesmo sem sinal." />
     <meta name="theme-color" content="#0e1c27" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="icon" type="image/png" href="/icon-192.png" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <style>html, body, #root { height: 100%; margin: 0; background: #0e1c27; color: #f2f7fa;
       font: 600 14px/1.5 system-ui, sans-serif; }
-      .home { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; }
-      .home-card { max-width: 560px; width: 100%; }
+      .home { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; padding-bottom: 48px; }
+      .home-hero { position: relative; width: 100%; height: clamp(200px, 36dvh, 340px); flex: none; }
+      .home-hero svg { display: block; width: 100%; height: 100%; }
+      .home-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(#0e1c2700 42%, #0e1c27); }
+      .home-card { position: relative; max-width: 560px; width: 100%; margin-top: -64px; padding: 0 24px; }
+      .home-card .brand { display: flex; align-items: center; gap: 9px; font-size: 30px; font-weight: 800; letter-spacing: -.9px; margin-bottom: 20px; }
+      .home-card .brand svg { width: 56px; height: 56px; color: #52e2c0; }
       .home-card h1 { font-size: 24px; font-weight: 800; letter-spacing: -.4px; margin-bottom: 14px; }
       .home-card p, .home-feats { font-size: 14px; color: #a2b6c2; }
-      .home-feats { padding-left: 20px; line-height: 1.9; }</style>
+      .home-feats { padding-left: 20px; line-height: 1.9; }
+      .home-actions { display: flex; gap: 10px; margin-top: 8px; }
+      .home-actions button { flex: 1; height: 42px; border: 0; border-radius: 10px; font: 800 14px system-ui, sans-serif; }
+      .home-actions .primary { background: #52e2c0; color: #092b2b; }
+      .home-actions .btn { background: #142935; border: 1px solid #293e4b; color: #f2f7fa; font-weight: 700; }</style>
   </head>
   <body>
-    <div id="root"><main class="home"><div class="home-card">
-      <h1>Ygara — planeje e navegue expedições nos rios do Brasil</h1>
-      <p>O Ygara monta o traçado da sua descida ou subida pela rede hidrográfica da ANA (BHO6), estima o perfil de elevação e a declividade trecho a trecho, registra corredeiras, acampamentos e pontos de apoio como marcadores e compartilha tudo por um link — pronto para abrir offline e acompanhar o GPS no rio.</p>
-      <ul class="home-feats">
-        <li>Traçado automático pela BHO6 com ajuste pelo OpenStreetMap</li>
-        <li>Perfil de elevação, declividade e telemetria das estações da ANA</li>
-        <li>Marcadores, fotos e exportação KML para o GPS da embarcação</li>
-        <li>Link de leitura para quem vai junto — e cópia própria com um toque</li>
-        <li>Pacote offline e posição no mapa mesmo sem sinal no rio</li>
-      </ul>
-      <p>Carregando o aplicativo…</p>
-    </div></main></div>
+    <div id="root"><main class="home">
+      <div class="home-hero"><svg viewBox="0 0 320 116" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
+        <defs>
+          <linearGradient id="ls-sky" x2="0" y2="1">
+            <stop stop-color="#183442" /><stop offset="1" stop-color="#428384" />
+          </linearGradient>
+          <path id="ls-pine" d="M0 0l-3 8h1l-3 6h2l-4 7H7l-4-7h2L2 8h1Z" />
+          <g id="ls-wood">
+            <use href="#ls-pine" x="6" y="8" /><use href="#ls-pine" x="14" /><use href="#ls-pine" x="21" y="5" /><use href="#ls-pine" x="27" y="10" />
+          </g>
+        </defs>
+        <path fill="url(#ls-sky)" d="M0 0h320v116H0z" />
+        <circle cx="183" cy="42" r="21" fill="#ffcc83" />
+        <path stroke="#b9e4d9" opacity=".55" d="M38 22h33m-22 4h35m110 6h34m-84 10h47m12-15h10" />
+        <path fill="#417777" d="M0 57l65-19 16 5 35-19 33 22 13-4 29 11 35-19 12 3 34-16 48 28v67H0z" />
+        <path fill="#72a69a" d="M82 43l34-19 33 22-29-13 4 5-12-5-6 5 2-5zM200 49l26-15 12 3-14 1z" />
+        <path fill="#255660" d="M0 20l64 19 51 22 25-5 28 10 34-13 29 1 48-22 41-9v93H0z" />
+        <path fill="#163c48" d="M0 36q53 26 98 26l64 8 87-11 71-26v83H0z" />
+        <path fill="#74dfc6" d="M133 68q101 2 21 9t37 5q103 0-31 34H88q219-38 71-30t-13-12q65-3-13-6" />
+        <g fill="#102935">
+          <path d="M0 52l132 35-65 29H0zm320-8-119 29 60 12-44 31h103z" />
+          <use href="#ls-wood" transform="translate(0 13) scale(2.3)" /><use href="#ls-wood" x="55" y="55" /><use href="#ls-wood" x="79" y="62" />
+          <use href="#ls-wood" transform="translate(265 10) scale(2.4)" /><use href="#ls-wood" x="243" y="44" /><use href="#ls-wood" x="226" y="55" />
+        </g>
+      </svg></div>
+      <div class="home-card">
+        <div class="brand"><svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <defs><linearGradient id="yg-bg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#17333c" /><stop offset="1" stop-color="#0e2329" />
+          </linearGradient></defs>
+          <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#yg-bg)" />
+          <path d="M21 11C21 22.5 25.5 28.5 32 31C38.5 28.5 43 22.5 43 11" stroke="currentColor" stroke-width="10" />
+          <path d="M32 28C27.4 36 27 45.5 32 57C37 45.5 36.6 36 32 28Z" fill="currentColor" />
+        </svg><span>Y<strong>gara</strong></span></div>
+        <h1>Planeje e navegue expedições nos rios do Brasil</h1>
+        <p>O Ygara traça o caminho da sua descida ou subida sobre o mapa dos rios, mostra onde a correnteza aperta e guarda corredeiras, acampamentos e pontos de apoio. Depois é só mandar o link para quem vai junto — e levar tudo no bolso, mesmo sem sinal.</p>
+        <ul class="home-feats">
+          <li>Trace o trajeto de embarque a desembarque com poucos toques</li>
+          <li>Veja onde o rio corre mais e o nível da água nas estações</li>
+          <li>Marque corredeiras, acampamentos e fotos ao longo do caminho</li>
+          <li>Compartilhe por link — cada um vê tudo e leva a própria cópia</li>
+          <li>Baixe a expedição e siga sua posição no mapa mesmo sem internet</li>
+        </ul>
+        <div class="home-actions">
+          <button class="primary">Usar no navegador</button>
+          <button class="btn">Baixar o app</button>
+        </div>
+        <p>Carregando o aplicativo…</p>
+      </div>
+    </main></div>
     <script>
       // A home pré-renderizada é conteúdo SEO da "/"; fora dela, quem abre um
       // link direto não deve ver a apresentação enquanto o app carrega.
       if (location.pathname !== '/') {
         document.getElementById('root').innerHTML =
-          '<main class="home"><p role="status">Abrindo…</p></main>';
+          '<main class="home"><p role="status" style="margin:auto">Abrindo…</p></main>';
       }
     </script>
     <script type="module" src="/src/main.tsx"></script>

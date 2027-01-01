@@ -207,6 +207,17 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
 
 - **Nome visível**: Ygara (HomeEntry, TopBar, index.html, manifest). O projeto Firebase
   continua `river-planner`.
+- **Home `/`**: hero com paisagem SVG inline (`components/Landscape.tsx`, mesma arte do
+  `valley.svg`, `preserveAspectRatio slice` + overlay `.home-hero::after` fundindo em
+  `--base`) e marca `components/Logo.tsx` (Y = dois rios que se encontram, braços em
+  stroke + haste em fill, `currentColor` → herda `--river`; TopBar e home usam). CTAs:
+  "Usar no navegador" (sign-in Google) e "Baixar o app" (`beforeinstallprompt` → prompt
+  nativo; sem o evento — iOS Safari não dispara — abre `.install-tip` com passo a passo;
+  `appinstalled`/`display-mode: standalone` viram "App instalado"). Mesmo conteúdo
+  pré-renderizado inline no index.html (espelhar alterações lá). Ícones:
+  `icon.svg` + `icon-maskable.svg` no manifest (favicon `/icon.svg`) e PNGs
+  192/512/maskable regerados pela mesma marca via `tools/gen_icons.py`
+  (Pillow, venv de `functions/`).
 - **Rotas** (React Router declarativo em `web/src/main.tsx`): `/` home pública,
   `/app` planejador (conta Google com e-mail verificado), `/e/:id` expedição por
   link (leitura para todos; autor edita; demais podem duplicar). Entradas em
