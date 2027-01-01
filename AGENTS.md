@@ -230,6 +230,11 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   Docs novos gravam `linkAccess: true`; legados sem o campo só abrem ao dono.
   URL: `VITE_EXPEDITION_GET_URL` (gen2 .run.app) ou fallback
   `us-central1-<project>.cloudfunctions.net/expedition_get`.
+- **Perfil obrigatório na expedição**: leitura (`/e/:id`) nunca recalcula
+  elevação — o doc precisa chegar completo. `saveExpedition` rejeita
+  `profile` nulo/vazio, o botão Salvar/Duplicar fica desabilitado sem perfil
+  e as rules exigem `profileJson` string >10 no create/update. Doc legado
+  sem perfil: o dono abre e usa "Calcular" no SidePanel antes de salvar.
 - **Sessão**: isolada por conta — `river-planner:session:v1:{uid|anon}`
   (`setSessionUser`); `LAST_UID` guarda a última conta autorizada (apagada só no
   logout explícito via `clearSessionUser`) e resolve a cópia offline em `/e/:id`

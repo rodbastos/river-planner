@@ -15,13 +15,21 @@ service cloud.firestore {
     }
 
     match /expeditions/{id} {
+      // profileJson obrigatório: doc sem perfil abre sem elevação e ninguém
+      // recalcula em leitura.
+      function complete() {
+        return request.resource.data.profileJson is string
+          && request.resource.data.profileJson.size() > 10;
+      }
       allow read: if approved()
         && request.auth.uid == resource.data.ownerId;
       allow create: if approved()
-        && request.auth.uid == request.resource.data.ownerId;
+        && request.auth.uid == request.resource.data.ownerId
+        && complete();
       allow update: if approved()
         && request.auth.uid == resource.data.ownerId
-        && request.resource.data.ownerId == resource.data.ownerId;
+        && request.resource.data.ownerId == resource.data.ownerId
+        && complete();
       allow delete: if approved()
         && request.auth.uid == resource.data.ownerId;
     }

@@ -34,6 +34,7 @@ export default function SidePanel() {
   const profile = useStore((s) => s.profile);
   const profileLoading = useStore((s) => s.profileLoading);
   const profileError = useStore((s) => s.profileError);
+  const readOnly = useStore((s) => s.readOnly);
   const selection = useStore((s) => s.selection);
   const picking = useStore(s => s.picking);
   const candidates = useStore(s => s.candidates);
@@ -120,6 +121,8 @@ export default function SidePanel() {
         </>}
         {profileLoading && <p role="status">Extraindo perfil do {elevationSourceLabel()}…</p>}
         {profileError && <p role="alert">{profileError} <button className="underline" onClick={() => void st().fetchProfile()}>Tentar novamente</button></p>}
+        {!profile && !profileLoading && !profileError && !readOnly &&
+          <p role="status">Perfil não calculado. <button className="underline" onClick={() => void st().fetchProfile()}>Calcular</button></p>}
         {profile && <>
           <p>{elevationSourceLabel(profile)} · {profile.distKm.length} amostras · passo de {profile.sampleStepM ?? 250} m</p>
           {(() => {

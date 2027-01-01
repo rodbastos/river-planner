@@ -56,6 +56,11 @@ export async function saveExpedition(
 ) {
   if (!db) throw new Error('Firestore não configurado.');
   const { route, profile, ...fields } = data;
+  // Um doc salvo sem perfil abre sem elevação e ninguém recalcula — o
+  // profileJson é obrigatório.
+  if (!profile?.raw?.some(v => v != null)) {
+    throw new Error('Expedição sem perfil de elevação — calcule-o antes de salvar.');
+  }
   const payload = {
     ...fields,
     // O Firestore rejeita `undefined` — remove chaves opcionais ausentes.

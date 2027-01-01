@@ -28,6 +28,8 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const waypoints = useStore(s => s.waypoints);
   const routing = useStore(s => s.routing);
   const readOnly = useStore(s => s.readOnly);
+  const hasProfile = useStore(s => !!s.profile);
+  const profileLoading = useStore(s => s.profileLoading);
   const sampleStepM = useStore(s => s.profile?.sampleStepM ?? 250);
   const navigate = useNavigate();
   const [uid, setUid] = useState<string | null>(null);
@@ -128,6 +130,14 @@ export default function RouteManager({ children }: { children: ReactNode }) {
 
   async function save() {
     if (!route || !label || !uid || busy || (saved && saved.ownerId !== uid)) return;
+    // Expedição sem perfil fica incompleta para quem abre o link — exige o
+    // cálculo antes de gravar profileJson.
+    if (!useStore.getState().profile) {
+      setError(useStore.getState().profileLoading
+        ? 'Aguarde o cálculo do perfil de elevação para salvar.'
+        : 'Sem perfil de elevação — calcule-o antes de salvar.');
+      return;
+    }
     setBusy('saving');
     setError('');
     setLibrary(false);
@@ -220,21 +230,23 @@ export default function RouteManager({ children }: { children: ReactNode }) {
         </>}
         {route && <>
           <div className="route-actions">
-            <button className="primary" disabled={!label || !!accountHint || !!busy || !!routing || !!clean}
+            <button className="primary" disabled={!label || !!accountHint || !!busy || !!routing || !!clean || !hasProfile}
+              title={!hasProfile ? 'Calcule o perfil de elevação para salvar' : undefined}
               onClick={save}>{clean ? <Check /> : <Save />}
               {busy === 'saving' ? 'Salvando…' : clean ? 'Salva' : 'Salvar'}
             </button>
             {saved && <button className="icon" title="Excluir expedição salva" aria-label="Excluir expedição salva"
               disabled={!ownRoute || !!busy || !!routing} onClick={() => void remove(saved)}><Trash2 /></button>}
             {saved && ownRoute && <button className="btn" title="Duplicar — criar uma cópia sua, independente"
-              disabled={!!busy} onClick={async () => {
+              disabled={!!busy || !hasProfile} onClick={async () => {
                 if (busy) return;
+                const { profile, waypoints } = useStore.getState();
+                if (!profile) { setError('Sem perfil de elevação para duplicar.'); return; }
                 setBusy('saving');
                 setError('');
                 try {
                   const { duplicateExpedition } = await import('../lib/expeditions');
-                  const { profile, waypoints } = useStore.getState();
-                  const metrics = profile && metricsFor(route.line, 0, route.lengthKm,
+                  const metrics = metricsFor(route.line, 0, route.lengthKm,
                     profile.smooth[0], profile.smooth[profile.smooth.length - 1]);
                   const id = await duplicateExpedition(uid, {
                     name: `${label} (cópia)`, route: route.line, routeSource: route.source,
@@ -257,7 +269,10 @@ export default function RouteManager({ children }: { children: ReactNode }) {
               downloadText(`${name.replace(/\s+/g, '-')}.kml`, exportKml({ name, line: route.line, putIn, takeOut, waypoints }));
             }}><Download />KML</button>
           </div>
-          <p role="status">{accountHint || (!label ? 'Dê um nome à expedição para salvar.'
+          <p role="status">{accountHint || (!hasProfile
+            ? (profileLoading ? 'Calculando o perfil de elevação…'
+              : 'Sem perfil de elevação — calcule-o para salvar.')
+            : !label ? 'Dê um nome à expedição para salvar.'
             : busy === 'saving' ? 'Salvando…' : busy === 'deleting' ? 'Excluindo…'
             : dirty && saved ? 'Alterações não salvas — o link compartilha a última versão salva.'
             : clean ? 'Todas as alterações salvas.' : 'Alterações não salvas.')}</p>

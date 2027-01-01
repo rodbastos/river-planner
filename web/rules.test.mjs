@@ -27,7 +27,7 @@ const expedition = (ownerId) => ({
   ownerId, name: 'Rio X', routeSource: 'bho6', linkAccess: true,
   putIn: null, takeOut: null, waypoints: [], metrics: null,
   routeJson: '{"type":"Feature","geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]},"properties":{}}',
-  profileJson: null,
+  profileJson: '{"raw":[100],"smooth":[100],"distKm":[0],"coords":[[0,0]]}',
 });
 
 test('qualquer conta verificada escreve a própria expedição; ninguém toca na dos outros', async () => {
@@ -47,6 +47,11 @@ test('qualquer conta verificada escreve a própria expedição; ninguém toca na
   await assertFails(getDoc(doc(beto.firestore(), 'expeditions', 'exp1')));
   await assertFails(updateDoc(doc(beto.firestore(), 'expeditions', 'exp1'), { name: 'hack' }));
   await assertFails(deleteDoc(doc(beto.firestore(), 'expeditions', 'exp1')));
+  // Sem profileJson (ou nulo) o documento não grava — expedição exige perfil.
+  await assertFails(setDoc(doc(ana.firestore(), 'expeditions', 'exp3'),
+    { ...expedition('ana'), profileJson: null }));
+  await assertFails(setDoc(doc(ana.firestore(), 'expeditions', 'exp4'),
+    { ...expedition('ana'), profileJson: '' }));
   // Beto lista só as próprias.
   await assertSucceeds(setDoc(doc(beto.firestore(), 'expeditions', 'expB'), expedition('beto')));
   const snap = await getDocs(query(collection(beto.firestore(), 'expeditions'),
