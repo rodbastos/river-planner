@@ -330,8 +330,9 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
 
 /* GPS no mapa */
 .gps, .gps-recenter, .offline-flag { position: absolute; z-index: 2; }
-.gps { top: 204px; right: 18px; height: 40px; }
+.gps { top: 204px; right: 18px; width: 42px; padding: 0; }
 .gps.active { color: var(--river); border-color: var(--river); }
+.gps.stale { color: var(--muted); }
 .gps-recenter { top: 252px; right: 18px; height: 36px; font-size: 12px; }
 .offline-flag { top: 18px; right: 18px; height: 34px; padding: 0 12px; font-size: 11px; color: var(--sun); display: flex; align-items: center; }
 

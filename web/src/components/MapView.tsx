@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crosshair, Layers, LocateFixed, MapPin, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
+import { Crosshair, Expand, Layers, Locate, LocateFixed, LocateOff, MapPin, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
 import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
@@ -729,15 +729,15 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       {layerStatus && <p role="status">{layerStatus}</p>}
     </div>
     <button className="floating locate" title={route ? 'Enquadrar rota' : 'Centralizar mapa'}
-      onClick={() => mapRef.current && frame(mapRef.current)}><LocateFixed /></button>
-    <button className={`floating gps ${gps === 'on' ? 'active' : ''}`}
+      onClick={() => mapRef.current && frame(mapRef.current)}><Expand /></button>
+    <button className={`floating gps ${gps === 'on' ? 'active' : ''} ${gpsStale ? 'stale' : ''}`}
       title={gps === 'on'
         ? (gpsStale ? 'GPS ligado — leitura desatualizada' : 'Desligar GPS')
         : gps === 'denied' ? 'GPS: acesso negado nas permissões do navegador'
         : 'Ligar GPS — mostra sua posição no mapa'}
-      aria-pressed={gps === 'on'}
+      aria-pressed={gps === 'on'} aria-label="GPS"
       onClick={toggleGps}>
-      <Crosshair />{gps === 'on' ? (gpsStale ? 'GPS (sinal antigo)' : 'GPS ligado') : 'GPS'}
+      {gps === 'denied' ? <LocateOff /> : gps === 'on' ? <LocateFixed /> : <Locate />}
     </button>
     {gps === 'on' && !gpsFollow && gpsPos.current && <button className="floating gps-recenter"
       title="Recentrar na sua posição"
