@@ -110,5 +110,13 @@ export default function HomeEntry() {
         expedição? Abra direto — dá para ver o mapa e os pontos sem entrar.
       </p>
     </div>
+    <footer className="home-footer">
+      <strong>Ygara.app — Software livre para explorar os rios brasileiros.</strong>
+      <span>
+        Uma ferramenta colaborativa para planejar, navegar e documentar
+        expedições fluviais, construída por pessoas que amam os rios e
+        acreditam que o conhecimento sobre eles deve ser compartilhado.
+      </span>
+    </footer>
   </main>;
 }

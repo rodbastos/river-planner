@@ -336,6 +336,9 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
 .install-tip { border-left: 2px solid var(--river); padding-left: 10px; }
 .home .muted { color: var(--muted); }
 .home-card a.btn { margin-top: 12px; }
+.home-footer { margin-top: auto; max-width: 560px; padding: 40px 24px 0; text-align: center; }
+.home-footer strong { display: block; font-size: 13px; font-weight: 800; color: var(--ink); margin-bottom: 6px; }
+.home-footer span { font-size: 12px; color: var(--muted); line-height: 1.65; }
 @media (max-width: 560px) {
   .home-hero { height: clamp(170px, 30dvh, 260px); }
   .home-card { margin-top: -48px; }

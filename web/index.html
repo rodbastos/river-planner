@@ -25,7 +25,10 @@
       .home-actions { display: flex; gap: 10px; margin-top: 8px; }
       .home-actions button { flex: 1; height: 42px; border: 0; border-radius: 10px; font: 800 14px system-ui, sans-serif; }
       .home-actions .primary { background: #52e2c0; color: #092b2b; }
-      .home-actions .btn { background: #142935; border: 1px solid #293e4b; color: #f2f7fa; font-weight: 700; }</style>
+      .home-actions .btn { background: #142935; border: 1px solid #293e4b; color: #f2f7fa; font-weight: 700; }
+      .home-footer { margin-top: auto; max-width: 560px; padding: 40px 24px 0; text-align: center; }
+      .home-footer strong { display: block; font-size: 13px; font-weight: 800; margin-bottom: 6px; }
+      .home-footer span { font-size: 12px; color: #a2b6c2; line-height: 1.65; }</style>
   </head>
   <body>
     <div id="root"><main class="home">
@@ -76,6 +79,10 @@
         </div>
         <p>Carregando o aplicativo…</p>
       </div>
+      <footer class="home-footer">
+        <strong>Ygara.app — Software livre para explorar os rios brasileiros.</strong>
+        <span>Uma ferramenta colaborativa para planejar, navegar e documentar expedições fluviais, construída por pessoas que amam os rios e acreditam que o conhecimento sobre eles deve ser compartilhado.</span>
+      </footer>
     </main></div>
     <script>
       // A home pré-renderizada é conteúdo SEO da "/"; fora dela, quem abre um
