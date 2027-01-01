@@ -209,8 +209,9 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   continua `river-planner`.
 - **Home `/`**: hero com paisagem SVG inline (`components/Landscape.tsx`, mesma arte do
   `valley.svg`, `preserveAspectRatio slice` + overlay `.home-hero::after` fundindo em
-  `--base`) e marca `components/Logo.tsx` (Y = dois rios que se encontram, braços em
-  stroke + haste em fill, `currentColor` → herda `--river`; TopBar e home usam). CTAs:
+  `--base`) e marca `components/Logo.tsx` — a arte canônica é `public/Ygara.svg`
+  (path único, viewBox 768; `currentColor` no rio → herda `--river`; TopBar e
+  home usam). CTAs:
   "Usar no navegador" (sign-in Google) e "Baixar o app" (`beforeinstallprompt` → prompt
   nativo; sem o evento — iOS Safari não dispara — abre `.install-tip` com passo a passo;
   `appinstalled`/`display-mode: standalone` viram "App instalado"). Mesmo conteúdo
