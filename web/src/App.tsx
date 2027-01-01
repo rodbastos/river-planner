@@ -3,6 +3,7 @@ import type { Map } from 'maplibre-gl';
 import { useStore } from './store';
 import TopBar from './components/TopBar';
 import SidePanel from './components/SidePanel';
+import ViewerPanel from './components/ViewerPanel';
 import MapView from './components/MapView';
 import ChartPanel from './components/ChartPanel';
 import ImagesPanel, { PhotoLightbox } from './components/ImagesPanel';
@@ -16,12 +17,13 @@ export default function App() {
   const telemetryPanel = useStore((s) => s.chartMode === 'telemetry' && !!s.route);
   const imagesPanel = useStore((s) =>
     s.chartMode === 'images' && (s.waypoints.length > 0 || !!s.putIn || !!s.takeOut));
+  const readOnly = useStore((s) => s.readOnly);
 
   return (
     <div className="app">
       <TopBar mapRef={mapRef} />
       <div className="workspace">
-        <div className="sidebar" hidden={!sidebarOpen}><SidePanel /></div>
+        <div className="sidebar" hidden={!sidebarOpen}>{readOnly ? <ViewerPanel /> : <SidePanel />}</div>
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1"><MapView mapRef={mapRef} /></div>
           {chartOpen && (chartMode === 'images'

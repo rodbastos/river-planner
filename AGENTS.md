@@ -206,3 +206,34 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
 - Benchmark de elevação: `tools/elevbench/bench.mjs` compara os providers nos pontos de validação
   do Rio Grande, MG (quedas reais e falsos positivos conhecidos) — monta a rota na BHO6 local,
   amostra via `tools/elevbench/sample.py` (venv de `functions/`) e gera `report.txt`/`report.json`.
+
+## Ygara — beta aberto (rotas, compartilhamento, offline)
+
+- **Nome visível**: Ygara (HomeEntry, TopBar, index.html, manifest). O projeto Firebase
+  continua `river-planner`.
+- **Rotas** (React Router declarativo em `web/src/main.tsx`): `/` home pública,
+  `/app` planejador (conta Google com e-mail verificado), `/e/:id` expedição por
+  link (leitura para todos; autor edita; demais podem duplicar). Entradas em
+  `web/src/entries/`. `noindex` em `/app` e `/e/**` via headers do Hosting.
+- **Acesso**: cadastro aberto — `approved()` nas rules = `signedIn() + email_verified`;
+  `_require_approved` nas callables idem. Sem convite nem aprovação manual.
+- **Compartilhar**: `expedition_get` (on_request público em `functions/main.py`)
+  devolve só os campos de visualização/cópia + flag `mine` — nunca `ownerId`.
+  Docs novos gravam `linkAccess: true`; legados sem o campo só abrem ao dono.
+  URL: `VITE_EXPEDITION_GET_URL` (gen2 .run.app) ou fallback
+  `us-central1-<project>.cloudfunctions.net/expedition_get`.
+- **Sessão**: isolada por conta — `river-planner:session:v1:{uid|anon}`
+  (`setSessionUser`); modo leitura (`readOnly` na store) nunca grava sessão e
+  bloqueia mutações (setPoints, marcadores, fetchProfile, bridges, routing).
+- **Offline/PWA**: `vite-plugin-pwa` (generateSW, navigateFallback `/index.html`,
+  bho6/osm fora do pré-cache, glifos `Noto Sans Regular` locais em
+  `public/fonts/` para rótulos offline). Pacotes no IndexedDB `ygara-offline`
+  (`lib/offline.ts`, chave `${uid}:${expId}`): payload + hidrografia do corredor
+  via `hydro('view')`, versão por `updatedAt`; botão "Baixar p/ offline" no
+  RouteManager (só dono). Mapa offline = `offlineProvider` (fundo escuro +
+  hidro baixada no source `hydro` — sem satélite).
+- **GPS**: botão no MapView (`watchPosition`, source `gps`, círculo de precisão,
+  leitura velha fica cinza; `clearWatch` ao desligar/desmontar/trocar rota).
+- **Testes**: `web/rules.test.mjs` (`@firebase/rules-unit-testing`, exige
+  `firebase emulators:start --only firestore`); `node --test routing.test.mjs`
+  continua cobrindo rede/geo.

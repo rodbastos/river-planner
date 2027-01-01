@@ -5,22 +5,37 @@ service cloud.firestore {
       return request.auth != null
         && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
+    function verifiedEmail() {
+      return request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+    // Conta liberada: qualquer Google sign-in com e-mail verificado.
+    function approved() {
+      return signedIn() && verifiedEmail();
+    }
+
     match /expeditions/{id} {
-      allow read, write: if signedIn()
+      allow read: if approved()
         && request.auth.uid == resource.data.ownerId;
-      allow create: if signedIn()
+      allow create: if approved()
         && request.auth.uid == request.resource.data.ownerId;
+      allow update: if approved()
+        && request.auth.uid == resource.data.ownerId
+        && request.resource.data.ownerId == resource.data.ownerId;
+      allow delete: if approved()
+        && request.auth.uid == resource.data.ownerId;
     }
     // Cache público de telemetria ANA — escrita só via Admin SDK (functions).
     match /telemetry_cache/{doc=**} {
       allow read: if signedIn();
     }
-    // Fotos públicas dos usuários: qualquer autenticado lê; dono cria/apaga.
+    // Fotos públicas dos usuários: qualquer autenticado lê; dono aprovado
+    // cria/apaga.
     match /user_photos/{id} {
       allow read: if signedIn();
-      allow create: if signedIn()
+      allow create: if approved()
         && request.auth.uid == request.resource.data.ownerId;
-      allow delete: if signedIn()
+      allow delete: if approved()
         && request.auth.uid == resource.data.ownerId;
     }
   }

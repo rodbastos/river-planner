@@ -3,11 +3,33 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>River Planner</title>
-    <style>html, body, #root { height: 100%; margin: 0; }</style>
+    <title>Ygara — Planeje e navegue expedições nos rios do Brasil</title>
+    <meta name="description" content="O Ygara planeja expedições fluviais no Brasil: traçado pela hidrografia da ANA (BHO6), perfil de elevação e declividade, marcadores de corredeiras e acampamentos, telemetria, compartilhamento por link e pacote offline com GPS no mapa." />
+    <meta name="theme-color" content="#0e1c27" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <style>html, body, #root { height: 100%; margin: 0; background: #0e1c27; color: #f2f7fa;
+      font: 600 14px/1.5 system-ui, sans-serif; }
+      .home { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; }
+      .home-card { max-width: 560px; width: 100%; }
+      .home-card h1 { font-size: 24px; font-weight: 800; letter-spacing: -.4px; margin-bottom: 14px; }
+      .home-card p, .home-feats { font-size: 14px; color: #a2b6c2; }
+      .home-feats { padding-left: 20px; line-height: 1.9; }</style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><main class="home"><div class="home-card">
+      <h1>Ygara — planeje e navegue expedições nos rios do Brasil</h1>
+      <p>O Ygara monta o traçado da sua descida ou subida pela rede hidrográfica da ANA (BHO6), estima o perfil de elevação e a declividade trecho a trecho, registra corredeiras, acampamentos e pontos de apoio como marcadores e compartilha tudo por um link — pronto para abrir offline e acompanhar o GPS no rio.</p>
+      <ul class="home-feats">
+        <li>Traçado automático pela BHO6 com ajuste pelo OpenStreetMap</li>
+        <li>Perfil de elevação, declividade e telemetria das estações da ANA</li>
+        <li>Marcadores, fotos e exportação KML para o GPS da embarcação</li>
+        <li>Link de leitura para quem vai junto — e cópia própria com um toque</li>
+        <li>Pacote offline e posição no mapa mesmo sem sinal no rio</li>
+      </ul>
+      <p>Carregando o aplicativo…</p>
+    </div></main></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

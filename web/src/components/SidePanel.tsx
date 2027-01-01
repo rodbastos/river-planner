@@ -2,10 +2,8 @@ import { useRef, useState } from 'react';
 import { useStore } from '../store';
 import { parseCoordinates } from '../lib/geoparse';
 import { ChartNoAxesCombined, Check, ChevronDown, Crosshair, Flag, ImagePlus, LocateFixed, MapPin, Tag, Trash2, Waves, X } from 'lucide-react';
-import nearestPointOnLine from '@turf/nearest-point-on-line';
-import { point as tpoint } from '@turf/helpers';
-import type { Feature, LineString } from 'geojson';
-import { elevAtKm, elevationGaps, elevationSourceLabel, ELEVATION_SOURCES, hoverDistance, metricsFor } from '../lib/geo';
+import { elevAtKm, elevationGaps, elevationSourceLabel, ELEVATION_SOURCES, metricsFor } from '../lib/geo';
+import { markerKm } from '../lib/markerKm';
 import RouteWarning from './RouteWarning';
 import RouteManager from './RouteManager';
 import type { Choice, HydroInfo } from '../lib/hydro';
@@ -19,13 +17,6 @@ function fmt(v: number | null | undefined, digits = 1, suffix = ''): string {
 
 const MARKER_COLORS = ['#f59e0b', '#f87171', '#f472b6', '#a78bfa', '#38bdf8', '#52e2c0'];
 
-function markerKm(line: Feature<LineString>, point: LonLat) {
-  const np = nearestPointOnLine(line, tpoint(point), { units: 'kilometers' });
-  if ((np.properties?.dist ?? Infinity) > 2) return null;
-  return line.properties?.bho6
-    ? hoverDistance(line, np.properties!.index, np.geometry.coordinates as LonLat)
-    : np.properties!.location;
-}
 
 function RiverList({ info }: { info: HydroInfo }) {
   return <>

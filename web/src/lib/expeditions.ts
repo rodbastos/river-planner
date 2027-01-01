@@ -1,8 +1,9 @@
 import {
-  collection, addDoc, deleteDoc, doc, updateDoc, getDocs, query, where, serverTimestamp, type Timestamp,
+  collection, addDoc, deleteDoc, doc, getDoc, updateDoc, getDocs, query, where,
+  serverTimestamp, type Timestamp,
 } from 'firebase/firestore';
 import type { Feature, LineString } from 'geojson';
-import { db } from './firebase';
+import { auth, db } from './firebase';
 import type { ElevationProfile, RouteMetrics, Waypoint } from '../types';
 
 /**
@@ -21,6 +22,9 @@ export interface ExpeditionDoc {
   metrics: RouteMetrics | null;
   routeJson: string;
   profileJson?: string | null;
+  /** `true` a partir do primeiro salvamento no beta: o link /e/{id} abre
+   *  a expedição para qualquer visitante (leitura pela function pública). */
+  linkAccess?: boolean;
 }
 
 export interface Expedition extends Omit<ExpeditionDoc, 'routeJson' | 'profileJson'> {
@@ -28,6 +32,21 @@ export interface Expedition extends Omit<ExpeditionDoc, 'routeJson' | 'profileJs
   route: Feature<LineString>;
   profile: ElevationProfile | null;
   waypoints: Waypoint[];
+}
+
+/** Desserialização comum: documento do Firestore ou resposta da function pública. */
+export function deserializeExpedition(
+  id: string,
+  data: Omit<ExpeditionDoc, 'ownerId'> & { ownerId?: string },
+): Expedition {
+  return {
+    ...(data as ExpeditionDoc),
+    ownerId: data.ownerId ?? '',
+    id,
+    route: JSON.parse(data.routeJson) as Feature<LineString>,
+    profile: data.profileJson ? JSON.parse(data.profileJson) : null,
+    waypoints: data.waypoints ?? [],
+  };
 }
 
 export async function saveExpedition(
@@ -44,6 +63,8 @@ export async function saveExpedition(
       Object.fromEntries(Object.entries(w).filter(([, v]) => v !== undefined)) as Waypoint),
     routeJson: JSON.stringify(route),
     profileJson: profile ? JSON.stringify(profile) : null,
+    // Toda expedição salva fica acessível pelo link /e/{id}.
+    linkAccess: true,
     updatedAt: serverTimestamp(),
   };
   if (id) {
@@ -56,6 +77,62 @@ export async function saveExpedition(
   return ref.id;
 }
 
+/** Leitura direta do documento — só funciona para o dono (regras). */
+export async function getExpedition(id: string): Promise<Expedition | null> {
+  if (!db) return null;
+  const snap = await getDoc(doc(db, 'expeditions', id));
+  if (!snap.exists()) return null;
+  return deserializeExpedition(snap.id, snap.data() as ExpeditionDoc);
+}
+
+export interface SharedExpedition extends Expedition {
+  /** true quando a sessão atual é a do autor (sem expor o uid). */
+  mine: boolean;
+  /** Epoch ms da última versão salva — base da checagem "Atualização disponível". */
+  updatedAtMs: number | null;
+}
+
+/**
+ * Leitura pública pelo link /e/{id} via function `expedition_get`.
+ * Envia o ID token quando houver sessão — só para a function saber se é o dono.
+ */
+export async function fetchSharedExpedition(id: string): Promise<SharedExpedition> {
+  const base = import.meta.env.VITE_EXPEDITION_GET_URL as string | undefined;
+  const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined;
+  const emulator = import.meta.env.VITE_USE_EMULATOR === 'true';
+  const url = base ?? (emulator
+    ? `http://127.0.0.1:5001/${projectId}/us-central1/expedition_get`
+    : `https://us-central1-${projectId}.cloudfunctions.net/expedition_get`);
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const u = auth?.currentUser;
+  if (u) headers.authorization = `Bearer ${await u.getIdToken()}`;
+  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ id }) });
+  if (res.status === 404) throw new Error('not-found');
+  if (!res.ok) throw new Error('unavailable');
+  const { expedition } = await res.json();
+  const exp = deserializeExpedition(expedition.id, expedition) as SharedExpedition;
+  exp.mine = expedition.mine === true;
+  exp.updatedAtMs = typeof expedition.updatedAt === 'number' ? expedition.updatedAt : null;
+  return exp;
+}
+
+/** Cria uma cópia independente na conta atual e devolve o novo id. */
+export async function duplicateExpedition(
+  ownerId: string,
+  src: Pick<Expedition, 'name' | 'route' | 'routeSource' | 'putIn' | 'takeOut' | 'metrics' | 'profile' | 'waypoints'>,
+): Promise<string> {
+  return saveExpedition(ownerId, {
+    name: src.name,
+    route: src.route,
+    routeSource: src.routeSource,
+    putIn: src.putIn,
+    takeOut: src.takeOut,
+    metrics: src.metrics,
+    profile: src.profile,
+    waypoints: src.waypoints.map(w => ({ ...w, id: crypto.randomUUID() })),
+  });
+}
+
 export async function listExpeditions(ownerId: string): Promise<Expedition[]> {
   if (!db) return [];
   const q = query(
@@ -64,16 +141,9 @@ export async function listExpeditions(ownerId: string): Promise<Expedition[]> {
   );
   const snap = await getDocs(q);
   const modified = (item: Expedition) => (item.updatedAt ?? item.createdAt)?.toMillis() ?? 0;
-  return snap.docs.map((d) => {
-    const data = d.data() as ExpeditionDoc;
-    return {
-      ...data,
-      id: d.id,
-      route: JSON.parse(data.routeJson) as Feature<LineString>,
-      profile: data.profileJson ? JSON.parse(data.profileJson) : null,
-      waypoints: data.waypoints ?? [],
-    };
-  }).sort((a, b) => modified(b) - modified(a));
+  return snap.docs.map((d) =>
+    deserializeExpedition(d.id, d.data() as ExpeditionDoc)
+  ).sort((a, b) => modified(b) - modified(a));
 }
 
 export async function deleteExpedition(id: string) {

@@ -19,7 +19,7 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
         aria-expanded={sidebarOpen} aria-label="Painel de rotas"
         onClick={() => setSidebarOpen(!sidebarOpen)}><PanelLeft /></button>
       <div className="brand">
-        <Waves /><span>River<strong>Planner</strong></span>
+        <Waves /><span>Y<strong>gara</strong></span>
       </div>
       <PlaceSearch mapRef={mapRef} />
       {route && <button className="btn" aria-pressed={chartMode === 'telemetry' && chartOpen}

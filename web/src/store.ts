@@ -4,7 +4,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { lineString, point as tpoint } from '@turf/helpers';
 import distance from '@turf/distance';
 import { hydro, type Choice, type Candidate, type Queries } from './lib/hydro';
-import type { Feature, LineString } from 'geojson';
+import type { Feature, FeatureCollection, LineString } from 'geojson';
 import { auth, db, fns } from './lib/firebase';
 import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
@@ -17,12 +17,14 @@ import { deleteUserPhoto, importUserPhotos, searchUserPhotos, uploadUserPhotoAt 
 import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
   straightKm, SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
 import type { BridgeCrossing } from './lib/bridges';
+import type { SharedExpedition } from './lib/expeditions';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
 import type { BreakSide, ChartMode, ElevationProfile, ElevationSource, GeoPhoto, LonLat, RouteData, TelemetrySample, TelemetryStation, TelemetryStats, TrackImport, Waypoint } from './types';
 
 const LAYER_KEY = 'river-planner:layers:v1';
 const VIEW_KEY = 'river-planner:view:v1';
 const SESSION_KEY = 'river-planner:session:v1';
+const LAST_UID_KEY = 'river-planner:last-uid:v1';
 const HIDDEN_KEY = 'river-planner:hidden-images:v1';
 const HIDDEN_BRIDGES_KEY = 'river-planner:hidden-bridges:v1';
 export const SLOPE_WINDOWS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
@@ -114,9 +116,22 @@ export interface SessionDoc {
   telemetryRange: string;
 }
 
+// A sessão do editor é isolada por conta — a chave leva o uid da última
+// conta autenticada neste navegador. Sem login, 'anon' (visitantes nunca
+// gravam: persistSession só é chamada em modo de edição).
+let sessionUid: string | null = (() => {
+  try { return localStorage.getItem(LAST_UID_KEY) || null; } catch { return null; }
+})();
+export function setSessionUser(uid: string | null) {
+  sessionUid = uid;
+  try { localStorage.setItem(LAST_UID_KEY, uid ?? ''); } catch { /* blocked */ }
+}
+function sessionKey() { return `${SESSION_KEY}:${sessionUid ?? 'anon'}`; }
+
 function readSession(): SessionDoc | null {
   try {
-    const s = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null');
+    const s = JSON.parse(
+      localStorage.getItem(sessionKey()) ?? localStorage.getItem(SESSION_KEY) ?? 'null');
     if (s?.route?.line?.geometry?.type !== 'LineString') return null;
     return {
       route: s.route,
@@ -155,16 +170,22 @@ export function loadSession(): SessionDoc | null {
 
 export function persistSession(patch: { [K in keyof SessionDoc]?: SessionDoc[K] | null }) {
   try {
-    const next = { ...JSON.parse(localStorage.getItem(SESSION_KEY) ?? '{}'), ...patch };
+    const next = { ...JSON.parse(localStorage.getItem(sessionKey()) ?? '{}'), ...patch };
     try {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(next));
+      localStorage.setItem(sessionKey(), JSON.stringify(next));
     } catch {
-      localStorage.setItem(SESSION_KEY, JSON.stringify({ ...next, profile: null }));
+      localStorage.setItem(sessionKey(), JSON.stringify({ ...next, profile: null }));
     }
   } catch { /* Keep the app usable when browser storage is blocked or full. */ }
 }
 
 interface AppState extends ReturnType<typeof loadLayers> {
+  /** true quando a expedição aberta não é da conta atual: edição bloqueada. */
+  readOnly: boolean;
+  /** Expedição aberta por /e/:id (ou vinculada ao editor após salvar). */
+  expedition: { id: string; mine: boolean; name: string; updatedAtMs: number | null } | null;
+  /** Hidrografia do corredor baixada (pacote offline) — semeia o source 'hydro'. */
+  offlineHydro: FeatureCollection | null;
   route: RouteData | null;
   otherLines: Feature<LineString>[];
   putIn: LonLat | null;
@@ -266,6 +287,11 @@ interface AppState extends ReturnType<typeof loadLayers> {
   fetchProfile: () => Promise<void>;
   setProfile: (p: ElevationProfile | null) => void;
   clearAll: () => void;
+  /** Abre uma expedição salva/compartilhada/baixada no mapa único. */
+  loadDoc: (exp: SharedExpedition, opts: {
+    editable: boolean;
+    hydro?: FeatureCollection | null;
+  }) => void;
 }
 
 const idle = { candidates: null, choice: null, focusPoint: 0 as const, routing: null, routingError: null, pendingRoute: null, osmNotice: null };
@@ -307,6 +333,9 @@ const bootLayers = loadLayers();
 
 export const useStore = create<AppState>((set, get) => ({
   ...idle,
+  readOnly: false,
+  expedition: null,
+  offlineHydro: null,
   comparison: bootSession?.comparison ?? null,
   route: bootSession?.route ?? null,
   otherLines: bootSession?.otherLines ?? [],
@@ -483,16 +512,20 @@ export const useStore = create<AppState>((set, get) => ({
   setPutIn: (v) => get().setPoints(v, get().takeOut),
   setTakeOut: (v) => get().setPoints(get().putIn, v),
   setPoints: (putIn, takeOut) => {
+    if (get().readOnly) return;
     nextRequest();
     const f = get().imageWaypointId;
     set({ ...idle, putIn, takeOut, picking: null,
       imageWaypointId: (f === 'putin' && !putIn) || (f === 'takeout' && !takeOut) ? null : f });
   },
-  addWaypoint: (point, init) => set({
+  addWaypoint: (point, init) => {
+    if (get().readOnly) return;
+    set({
     waypoints: [...get().waypoints, { id: crypto.randomUUID(), point,
       note: init?.note ?? '', color: init?.color ?? WAYPOINT_DEFAULT_COLOR,
       ...(init?.obs ? { obs: init.obs } : {}) }],
-  }),
+    });
+  },
   hideImage: (id) => {
     const hiddenImages = new Set(get().hiddenImages).add(id);
     saveHiddenSet(HIDDEN_KEY, hiddenImages);
@@ -505,6 +538,7 @@ export const useStore = create<AppState>((set, get) => ({
     set({ hiddenBridges });
   },
   addBridges: (crossings) => set((s) => {
+    if (s.readOnly) return {};
     const known = new Set(s.waypoints.map(w => w.ref).filter(Boolean));
     const blocked = (c: BridgeCrossing) => known.has(c.id) || s.hiddenBridges.has(c.id) ||
       s.waypoints.some(w => straightKm(w.point, c.point) < 0.03);
@@ -513,10 +547,12 @@ export const useStore = create<AppState>((set, get) => ({
       color: WAYPOINT_DEFAULT_COLOR, origin: 'bridge' as const, ref: c.id }));
     return add.length ? { waypoints: [...s.waypoints, ...add] } : {};
   }),
-  updateWaypoint: (id, patch) => set({
-    waypoints: get().waypoints.map((w) => w.id === id ? { ...w, ...patch } : w),
-  }),
+  updateWaypoint: (id, patch) => {
+    if (get().readOnly) return;
+    set({ waypoints: get().waypoints.map((w) => w.id === id ? { ...w, ...patch } : w) });
+  },
   removeWaypoint: (id) => {
+    if (get().readOnly) return;
     const removed = get().waypoints.find(w => w.id === id);
     // Excluir um marcador de ponte registra o ref — o rescan não a recria.
     if (removed?.ref) get().hideBridge(removed.ref);
@@ -698,7 +734,7 @@ export const useStore = create<AppState>((set, get) => ({
   flyTo: (point) => set({ mapTarget: { point, seq: (get().mapTarget?.seq ?? 0) + 1 } }),
   findRivers: async () => {
     const { putIn, takeOut } = get();
-    if (!putIn || !takeOut) return;
+    if (!putIn || !takeOut || get().readOnly) return;
     const id = nextRequest();
     set({ ...idle, routing: 'Buscando rios…', picking: null });
     try {
@@ -712,7 +748,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
   calculateRoute: async (allowUpstream = false) => {
     const { choice, route, comparison, pendingRoute } = get();
-    if (!choice) return;
+    if (!choice || get().readOnly) return;
     const id = nextRequest();
     set({ routing: 'Seguindo o rio…', routingError: null });
     try {
@@ -767,9 +803,12 @@ export const useStore = create<AppState>((set, get) => ({
     set({ profile: p, ...(p ? { elevationSource: p.elevationSource ?? get().elevationSource } : {}) });
   },
 
-  importTrack: (name, text) => get().loadImport(parseTrackFile(name, text)),
+  importTrack: (name, text) => {
+    if (!get().readOnly) get().loadImport(parseTrackFile(name, text));
+  },
 
   loadImport: (imp) => {
+    if (get().readOnly) return;
     nextRequest();
     set({
       ...idle, comparison: null,
@@ -790,7 +829,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   fetchProfile: async () => {
     const { route, elevationSource } = get();
-    if (!route) return;
+    if (!route || get().readOnly) return;
     const source = elevationSource;
     const req = ++profileReq;
     set({ profileLoading: true, profileError: null });
@@ -883,6 +922,52 @@ export const useStore = create<AppState>((set, get) => ({
       imagesError: null,
       imageWaypointId: null,
       imageSource: null,
+      readOnly: false,
+      expedition: null,
+      offlineHydro: null,
+    });
+  },
+
+  loadDoc: (exp, { editable, hydro: hydroData }) => {
+    nextRequest();
+    const profile = exp.profile?.raw?.some(v => v != null)
+      ? processProfile(exp.route, exp.profile)
+      : null;
+    set({
+      ...idle,
+      comparison: null,
+      picking: null,
+      hoverKm: null,
+      selection: null,
+      chartOpen: true,
+      route: {
+        line: exp.route,
+        name: exp.name,
+        lengthKm: lengthKm(exp.route),
+        source: exp.routeSource === 'bho6' || exp.routeSource === 'edited'
+          ? exp.routeSource : 'imported',
+      },
+      otherLines: [],
+      putIn: exp.putIn,
+      takeOut: exp.takeOut,
+      waypoints: exp.waypoints ?? [],
+      profile,
+      profileLoading: false,
+      profileError: null,
+      images: null,
+      imagesLoading: false,
+      imagesError: null,
+      imageWaypointId: null,
+      imageSource: null,
+      readOnly: !editable,
+      expedition: {
+        id: exp.id,
+        mine: editable,
+        name: exp.name,
+        updatedAtMs: exp.updatedAtMs ?? exp.updatedAt?.toMillis() ?? null,
+      },
+      offlineHydro: hydroData ?? null,
+      ...(profile ? { elevationSource: profile.elevationSource ?? 'COPERNICUS_GLO30' } : {}),
     });
   },
 }));
@@ -929,7 +1014,8 @@ useStore.subscribe((state, prev) => {
 useStore.subscribe((state, prev) => {
   const keys = ['route', 'otherLines', 'comparison', 'putIn', 'takeOut', 'profile',
     'waypoints', 'stationCode', 'telemetryRange'] as const;
-  if (keys.every(k => state[k] === prev[k])) return;
+  // Modo leitura (link de terceiros) nunca toca a sessão do editor.
+  if (state.readOnly || keys.every(k => state[k] === prev[k])) return;
   persistSession({
     route: state.route,
     otherLines: state.otherLines,

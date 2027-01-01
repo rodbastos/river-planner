@@ -17,6 +17,10 @@ export interface BasemapProvider {
 
 const ARCGIS_KEY = import.meta.env.VITE_ARCGIS_API_KEY ?? '';
 const ESRI_MAX_ZOOM = 19;
+// Glifos locais (public/fonts/Noto Sans Regular): rótulos funcionam offline
+// e sem depender de CDN. Faixas baixadas: 0-255, 256-511 e 8192-8447 (latim +
+// pontuação) — fora delas o MapLibre omite o glifo sem quebrar o mapa.
+const GLYPHS = '/fonts/{fontstack}/{range}.pbf';
 
 export async function esriCaptureDate(lng: number, lat: number, zoom: number, signal: AbortSignal) {
   // MapLibre uses 512px zoom levels; Esri uses 256px tiles and rounds raster zoom.
@@ -58,7 +62,7 @@ function esriStyle(): StyleSpecification {
         'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community',
     },
   };
-  return { version: 8, sources, layers, glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf' };
+  return { version: 8, sources, layers, glyphs: GLYPHS };
 }
 
 const esriProvider: BasemapProvider = {
@@ -87,7 +91,7 @@ function rasterStyle(id: string, url: string, maxzoom: number, attribution: stri
         source,
       },
     ],
-    glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+    glyphs: GLYPHS,
   };
 }
 
@@ -106,6 +110,32 @@ const topoProvider: BasemapProvider = {
     'Estilo: © <a href="https://opentopomap.org/">OpenTopoMap</a> ' +
     '(<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA</a>)',
   ),
+};
+
+/**
+ * Mapa offline mínimo: fundo escuro + camadas de análise. A hidrografia do
+ * corredor baixada entra pelo source geojson `hydro` (camadas `hydro`/
+ * `hydro-labels` já existentes); glifos são locais, então os rótulos não
+ * dependem de rede. Não oferece satélite — os tiles Esri/OSM não são
+ * redistribuídos.
+ */
+function offlineStyle(): StyleSpecification {
+  return {
+    version: 8,
+    glyphs: GLYPHS,
+    sources: {},
+    layers: [{
+      id: 'rp-offline-bg',
+      type: 'background',
+      paint: { 'background-color': '#0d2430' },
+    }],
+  };
+}
+
+export const offlineProvider: BasemapProvider = {
+  id: 'offline',
+  label: 'Ygara offline',
+  style: offlineStyle,
 };
 
 const providers: Record<string, BasemapProvider> = { esri: esriProvider, osm: osmProvider, opentopo: topoProvider };

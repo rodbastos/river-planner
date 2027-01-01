@@ -4,7 +4,7 @@ import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
 import { loadView, saveView, SLOPE_WINDOWS, useStore } from '../store';
-import { esriCaptureDate, getProvider, listProviders } from '../lib/basemaps';
+import { esriCaptureDate, getProvider, listProviders, offlineProvider } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
 import { searchBridges } from '../lib/bridges';
@@ -13,6 +13,20 @@ import type { GeoPhoto, LonLat, TelemetryStation, Waypoint } from '../types';
 import type { Feature, Point } from 'geojson';
 
 const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+
+// Polígono aproximado do círculo de precisão do GPS (64 pontos).
+function accuracyCircle(center: LonLat, radiusM: number) {
+  const lat = center[1] * Math.PI / 180;
+  const ring: LonLat[] = [];
+  for (let i = 0; i <= 64; i++) {
+    const a = (i / 64) * 2 * Math.PI;
+    ring.push([
+      center[0] + (radiusM * Math.sin(a)) / (111320 * Math.cos(lat)),
+      center[1] + (radiusM * Math.cos(a)) / 110574,
+    ]);
+  }
+  return { type: 'Polygon' as const, coordinates: [ring] };
+}
 
 const EMPTY = featureCollection([]);
 // Meandros do Juruá, próximo a Carauari (AM).
@@ -65,6 +79,7 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
     attribution: 'Telemetria: ANA · Hidro' });
   map.addSource('photos', { type: 'geojson', data: EMPTY, tolerance: 0,
     attribution: 'Fotos: Wikimedia Commons' });
+  map.addSource('gps', { type: 'geojson', data: EMPTY, tolerance: 0 });
 
   map.addLayer({ id: 'others', type: 'line', source: 'others',
     paint: { 'line-color': '#94a3b8', 'line-width': 2, 'line-dasharray': [2, 2] } });
@@ -142,6 +157,13 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   map.addLayer({ id: 'photos', type: 'circle', source: 'photos',
     paint: { 'circle-radius': 5.5, 'circle-color': '#c4b5fd',
       'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } });
+  map.addLayer({ id: 'gps-accuracy', type: 'fill', source: 'gps',
+    filter: ['==', '$type', 'Polygon'],
+    paint: { 'fill-color': '#38bdf8', 'fill-opacity': 0.15 } });
+  map.addLayer({ id: 'gps', type: 'circle', source: 'gps',
+    filter: ['==', '$type', 'Point'],
+    paint: { 'circle-radius': 8, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5,
+      'circle-color': ['case', ['get', 'stale'], '#94a3b8', '#0284c7'] } });
 }
 
 const gmapsUrl = (p: LonLat) =>
@@ -187,7 +209,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const picking = useStore(s => s.picking);
   const notice = useStore(s => !s.sidebarOpen && (s.profileLoading ? 'Extraindo perfil…' : s.profileError));
   const providerId = useStore(s => s.providerId);
-  const provider = getProvider(providerId);
+  const offlineMap = useStore(s => !!s.offlineHydro);
+  const provider = offlineMap ? offlineProvider : getProvider(providerId);
   const basemaps = listProviders();
   const styleKey = useRef(provider.id);
   const [layers, setLayers] = useState(false);
@@ -197,6 +220,79 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const [captureDate, setCaptureDate] = useState<{ label: string;
     hydro?: { cota: number | null; vazao: number | null } | null } | null>(null);
   const [dateUnknown, setDateUnknown] = useState(false);
+  const [gps, setGps] = useState<'off' | 'on' | 'denied' | 'unavailable'>('off');
+  const [gpsStale, setGpsStale] = useState(false);
+  const [gpsFollow, setGpsFollow] = useState(true);
+  const following = useRef(true);
+  const watch = useRef<number | null>(null);
+  const staleTimer = useRef<number | null>(null);
+  const gpsPos = useRef<LonLat | null>(null);
+
+  // GPS: watchPosition com botão de ligar/desligar. Posição e precisão vão
+  // para o source 'gps'; arrastar o mapa sai do modo acompanhar sem desligar.
+  // Nada é gravado ou enviado — a posição só existe na tela.
+  function stopGps() {
+    const map = mapRef.current;
+    if (watch.current != null) navigator.geolocation.clearWatch(watch.current);
+    watch.current = null;
+    if (staleTimer.current != null) window.clearInterval(staleTimer.current);
+    staleTimer.current = null;
+    gpsPos.current = null;
+    (map?.getSource('gps') as maplibregl.GeoJSONSource | undefined)?.setData(EMPTY);
+    setGps('off');
+    setGpsStale(false);
+  }
+
+  function toggleGps() {
+    const map = mapRef.current;
+    if (!map) return;
+    if (watch.current != null) { stopGps(); return; }
+    if (!('geolocation' in navigator) || !window.isSecureContext) {
+      setGps('unavailable');
+      return;
+    }
+    let lastFix = 0;
+    following.current = true;
+    setGpsFollow(true);
+    const paint = (stale: boolean) => {
+      const p = gpsPos.current;
+      const src = map.getSource('gps') as maplibregl.GeoJSONSource | undefined;
+      src?.setData(featureCollection<GeoJSON.Geometry>(p ? [
+        { type: 'Feature', geometry: accuracyCircle(p, lastAcc.current), properties: {} },
+        tpoint(p, { stale }),
+      ] : []));
+    };
+    const lastAcc = { current: 0 };
+    watch.current = navigator.geolocation.watchPosition(pos => {
+      lastFix = pos.timestamp;
+      lastAcc.current = pos.coords.accuracy ?? 0;
+      gpsPos.current = [pos.coords.longitude, pos.coords.latitude];
+      paint(false);
+      setGps('on');
+      setGpsStale(false);
+      if (following.current) {
+        map.easeTo({ center: gpsPos.current, zoom: Math.max(map.getZoom(), 14.5) });
+      }
+    }, err => {
+      setGps(err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable');
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    // Leitura parou de chegar (túnel, GPS em espera) → ponto fica cinza.
+    staleTimer.current = window.setInterval(() => {
+      if (lastFix && Date.now() - lastFix > 20000) { paint(true); setGpsStale(true); }
+    }, 5000);
+  }
+
+  // Encerra o GPS ao desmontar ou trocar de expedição.
+  useEffect(() => stopGps, [route]);
+
+  // Arrastar o mapa sai do "acompanhar" até o usuário recentralizar.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const off = () => { following.current = false; setGpsFollow(false); };
+    map.on('dragstart', off);
+    return () => { map.off('dragstart', off); };
+  }, []);
 
   // init map once
   useEffect(() => {
@@ -330,7 +426,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       setLayers(false);
       const st = useStore.getState();
       const target = st.picking;
-      if (target) {
+      if (target && !st.readOnly) {
         const point = e.lngLat.wrap().toArray() as LonLat;
         if (target === 'putIn') st.setPutIn(point);
         else if (target === 'takeOut') st.setTakeOut(point);
@@ -503,6 +599,16 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     let serial = 0;
     const refresh = async () => {
       const id = ++serial;
+      const st = useStore.getState();
+      // Pacote offline: a hidrografia do corredor baixada é a base do mapa —
+      // sempre visível, sem chamada de rede.
+      if (st.offlineHydro) {
+        if (map.getLayer('hydro')) map.setLayoutProperty('hydro', 'visibility', 'visible');
+        if (map.getLayer('hydro-labels')) map.setLayoutProperty('hydro-labels', 'visibility', 'visible');
+        source()?.setData(st.offlineHydro);
+        setLayerStatus('');
+        return;
+      }
       if (map.getLayer('hydro')) map.setLayoutProperty('hydro', 'visibility', rivers ? 'visible' : 'none');
       if (map.getLayer('hydro-labels')) map.setLayoutProperty('hydro-labels', 'visibility', showLabels ? 'visible' : 'none');
       if (!rivers && !showLabels) {
@@ -542,7 +648,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       const id = ++serial;
       ctrl?.abort();
       const st = useStore.getState();
-      if (!st.route) return;
+      // Visitante pelo link: nunca dispara buscas/edições automáticas.
+      if (!st.route || st.readOnly) return;
       ctrl = new AbortController();
       setLayerStatus('Buscando pontes no OSM…');
       try {
@@ -593,19 +700,21 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     <div className="layers floating" data-open={layers}>
       <button onClick={() => setLayers(!layers)} aria-expanded={layers}><Layers />Camadas<ChevronDown /></button>
       {layers && <div className="layer-panel">
-        <label className="layers-base">Mapa base
-          <select value={providerId} onChange={e => useStore.setState({ providerId: e.target.value })}>
-            {basemaps.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-          </select>
-        </label>
+        {offlineMap
+          ? <p className="layer-row">Mapa offline — hidrografia BHO6 do corredor baixada.</p>
+          : <label className="layers-base">Mapa base
+            <select value={providerId} onChange={e => useStore.setState({ providerId: e.target.value })}>
+              {basemaps.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+          </label>}
         <label className="layer-row"><Type />Nomes dos rios · BHO6
           <input type="checkbox" role="switch" checked={showLabels}
             onChange={e => useStore.getState().setShowLabels(e.target.checked)} />
         </label>
-        <label className="layer-row"><Waves />Rios · BHO6
+        {!offlineMap && <label className="layer-row"><Waves />Rios · BHO6
           <input type="checkbox" role="switch" checked={rivers}
             onChange={e => useStore.setState({ rivers: e.target.checked })} />
-        </label>
+        </label>}
         <label className="layer-row"><MapPin />Marcadores
           <input type="checkbox" role="switch" checked={markers}
             onChange={e => useStore.setState({ markers: e.target.checked })} />
@@ -621,6 +730,28 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     </div>
     <button className="floating locate" title={route ? 'Enquadrar rota' : 'Centralizar mapa'}
       onClick={() => mapRef.current && frame(mapRef.current)}><LocateFixed /></button>
+    <button className={`floating gps ${gps === 'on' ? 'active' : ''}`}
+      title={gps === 'on'
+        ? (gpsStale ? 'GPS ligado — leitura desatualizada' : 'Desligar GPS')
+        : gps === 'denied' ? 'GPS: acesso negado nas permissões do navegador'
+        : 'Ligar GPS — mostra sua posição no mapa'}
+      aria-pressed={gps === 'on'}
+      onClick={toggleGps}>
+      <Crosshair />{gps === 'on' ? (gpsStale ? 'GPS (sinal antigo)' : 'GPS ligado') : 'GPS'}
+    </button>
+    {gps === 'on' && !gpsFollow && gpsPos.current && <button className="floating gps-recenter"
+      title="Recentrar na sua posição"
+      onClick={() => {
+        following.current = true;
+        setGpsFollow(true);
+        mapRef.current?.easeTo({ center: gpsPos.current!, zoom: Math.max(mapRef.current.getZoom(), 14.5) });
+      }}><LocateFixed />Voltar à posição</button>}
+    {gps === 'denied' && <button className="toast" onClick={() => setGps('off')}>
+      Localização negada — libere nas permissões do navegador.<X /></button>}
+    {gps === 'unavailable' && <button className="toast" onClick={() => setGps('off')}>
+      Geolocalização indisponível neste aparelho/contexto.<X /></button>}
+    {offlineMap && navigator.onLine === false && <div className="floating offline-flag">
+      Modo avião — telemetria, fotos novas e recálculos indisponíveis.</div>}
     {picking && <button className="toast" onClick={() => useStore.setState({ picking: null })}>
       {picking === 'waypoint' ? 'Toque no mapa para adicionar marcadores' :
         `Toque no mapa para marcar o ${picking === 'putIn' ? 'put-in' : 'take-out'}`}<X /></button>}

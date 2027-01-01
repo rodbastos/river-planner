@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { onAuthStateChanged } from 'firebase/auth';
-import { Bookmark, Check, Download, FileUp, FolderOpen, Pencil, Plus, Route, Save, Trash2 } from 'lucide-react';
+import { Bookmark, Check, Copy, Download, FileUp, FolderOpen, HardDriveDownload, Pencil, Plus, RefreshCw, Route, Save, Share2, Trash2 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { deleteExpedition, listExpeditions, saveExpedition, type Expedition } from '../lib/expeditions';
+import { downloadPackage, getPackage, removePackage, packageState, type OfflinePackage } from '../lib/offline';
 import { lengthKm, metricsFor, processProfile, SAMPLE_STEP_M, PROFILE_ALGO_VERSION } from '../lib/geo';
 import { downloadText, exportKml } from '../lib/kmlExport';
 import { loadSession, persistSession, useStore } from '../store';
@@ -25,9 +27,14 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const takeOut = useStore(s => s.takeOut);
   const waypoints = useStore(s => s.waypoints);
   const routing = useStore(s => s.routing);
+  const readOnly = useStore(s => s.readOnly);
   const sampleStepM = useStore(s => s.profile?.sampleStepM ?? 250);
+  const navigate = useNavigate();
   const [uid, setUid] = useState<string | null>(null);
-  const [name, setName] = useState<string | null>(() => loadSession()?.name ?? null);
+  const [name, setName] = useState<string | null>(() =>
+    useStore.getState().expedition?.mine
+      ? useStore.getState().expedition!.name
+      : loadSession()?.name ?? null);
   const [saved, setSaved] = useState<SavedRoute | null>(() => {
     const st = useStore.getState();
     const doc = loadSession()?.saved;
@@ -40,6 +47,8 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState<'saving' | 'reading' | 'deleting' | null>(null);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [copied, setCopied] = useState(false);
   const [drag, setDrag] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const title = useRef<HTMLInputElement>(null);
@@ -56,14 +65,24 @@ export default function RouteManager({ children }: { children: ReactNode }) {
     // fetched by an older algorithm version are resampled once.
     const st = useStore.getState();
     if (user && !user.isAnonymous && st.route && st.profile && !st.profileLoading
+        && !st.readOnly
         && (st.profile.sampleStepM !== SAMPLE_STEP_M || st.profile.algoVersion !== PROFILE_ALGO_VERSION)) {
       void st.fetchProfile();
+    }
+    // Expedição própria aberta por /e/:id: vincula o editor ao documento.
+    const exp = st.expedition;
+    if (user && !user.isAnonymous && exp?.mine && st.route) {
+      setName(exp.name);
+      setSaved({ id: exp.id, ownerId: user.uid, name: exp.name,
+        route: st.route!, putIn: st.putIn, takeOut: st.takeOut,
+        waypoints: st.waypoints, sampleStepM: st.profile?.sampleStepM ?? 250 });
     }
   }) : undefined, []);
 
   useEffect(() => {
+    if (readOnly) return;
     persistSession({ name, saved: saved ? { id: saved.id, ownerId: saved.ownerId, name: saved.name } : null });
-  }, [name, saved]);
+  }, [name, saved, readOnly]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -72,32 +91,22 @@ export default function RouteManager({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  function start(item?: Expedition) {
+  function start() {
     if (dirty && !window.confirm('Descartar as alterações não salvas desta rota?')) return;
     useStore.getState().clearAll();
     setError('');
+    setNotice('');
     setLibrary(false);
-    setName(item?.name ?? '');
+    setName('');
     setSaved(null);
     setReload(n => n + 1);
-    if (!item) {
-      requestAnimationFrame(() => title.current?.focus());
-      return;
-    }
-    const { putIn, takeOut, routeSource } = item;
-    const profile = item.profile?.raw.some(v => v != null) ? processProfile(item.route, item.profile) : null;
-    const route: RouteData = {
-      line: item.route, lengthKm: lengthKm(item.route),
-      source: routeSource === 'bho6' || routeSource === 'edited' ? routeSource : 'imported',
-    };
-    useStore.setState({ route, putIn, takeOut, profile, chartOpen: true,
-      waypoints: item.waypoints ?? [],
-      ...(profile ? { elevationSource: profile.elevationSource ?? 'COPERNICUS_GLO30' } : {}) });
-    setSaved({ id: item.id, ownerId: item.ownerId, name: item.name, route, putIn, takeOut,
-      waypoints: item.waypoints ?? [], sampleStepM: profile?.sampleStepM ?? 250 });
-    if (profile && (profile.sampleStepM !== SAMPLE_STEP_M || profile.algoVersion !== PROFILE_ALGO_VERSION)) {
-      void useStore.getState().fetchProfile();
-    }
+    navigate('/app');
+    requestAnimationFrame(() => title.current?.focus());
+  }
+
+  function open(item: Expedition) {
+    if (dirty && !window.confirm('Descartar as alterações não salvas desta rota?')) return;
+    navigate(`/e/${item.id}`);
   }
 
   async function remove(item: Pick<SavedRoute, 'id' | 'ownerId' | 'name'>) {
@@ -122,6 +131,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
     setBusy('saving');
     setError('');
     setLibrary(false);
+    const firstSave = !saved;
     try {
       const { profile, waypoints } = useStore.getState();
       const metrics = profile && metricsFor(route.line, 0, route.lengthKm,
@@ -131,9 +141,29 @@ export default function RouteManager({ children }: { children: ReactNode }) {
         waypoints,
       }, saved?.id);
       setSaved({ id, ownerId: uid, name: label, route, putIn, takeOut, waypoints, sampleStepM });
+      useStore.setState({ expedition: { id, mine: true, name: label, updatedAtMs: Date.now() } });
+      if (firstSave) {
+        // O ID gerado pelo Firestore vira a URL canônica /e/{id}.
+        navigate(`/e/${id}`, { replace: true });
+        setNotice('Rota salva. Quem tiver o link poderá ler o traçado, os marcadores e as observações.');
+      }
     } catch (e) {
       setError(`Não foi possível salvar a rota. ${e instanceof Error ? e.message : ''}`);
     } finally { setBusy(null); }
+  }
+
+  async function share() {
+    if (!saved) return;
+    const url = `${location.origin}/e/${saved.id}`;
+    const data = { title: label, text: `Expedição “${label}” no Ygara`, url };
+    try {
+      if (navigator.share) { await navigator.share(data); return; }
+      throw 'copy';
+    } catch {
+      try { await navigator.clipboard.writeText(url); setCopied(true);
+        setTimeout(() => setCopied(false), 3000); }
+      catch { window.prompt('Copie o link:', url); }
+    }
   }
 
   async function read(f: File) {
@@ -160,18 +190,18 @@ export default function RouteManager({ children }: { children: ReactNode }) {
 
   return <>
     <section className="routes">
-      {!active && <><h2><Route />Minhas rotas</h2><div className="landscape" /></>}
+      {!active && <><h2><Route />Minhas expedições</h2><div className="landscape" /></>}
       <div className="route-actions">
         <button className={active ? 'btn' : 'primary'} disabled={!!busy} onClick={() => start()}>
-          <Plus />Nova rota
+          <Plus />Nova expedição
         </button>
         {active && <button className="btn" disabled={!!busy} aria-expanded={library}
           onClick={() => setLibrary(!library)}><FolderOpen />Abrir</button>}
       </div>
-      {library && <Library key={uid} uid={uid} reload={reload} busy={!!busy} open={start} remove={item => void remove(item)} />}
+      {library && <Library key={uid} uid={uid} reload={reload} busy={!!busy} open={open} remove={item => void remove(item)} />}
       {active && <>
         <label className="name">
-          <input ref={title} aria-label="Nome da rota" placeholder="Nome da rota" value={name}
+          <input ref={title} aria-label="Nome da expedição" placeholder="Nome da expedição" value={name}
             onChange={e => setName(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
           <Pencil />
@@ -194,21 +224,100 @@ export default function RouteManager({ children }: { children: ReactNode }) {
               onClick={save}>{clean ? <Check /> : <Save />}
               {busy === 'saving' ? 'Salvando…' : clean ? 'Salva' : 'Salvar'}
             </button>
-            {saved && <button className="icon" title="Excluir rota salva" aria-label="Excluir rota salva"
+            {saved && <button className="icon" title="Excluir expedição salva" aria-label="Excluir expedição salva"
               disabled={!ownRoute || !!busy || !!routing} onClick={() => void remove(saved)}><Trash2 /></button>}
+            {saved && ownRoute && <button className="btn" title="Duplicar — criar uma cópia sua, independente"
+              disabled={!!busy} onClick={async () => {
+                if (busy) return;
+                setBusy('saving');
+                setError('');
+                try {
+                  const { duplicateExpedition } = await import('../lib/expeditions');
+                  const { profile, waypoints } = useStore.getState();
+                  const metrics = profile && metricsFor(route.line, 0, route.lengthKm,
+                    profile.smooth[0], profile.smooth[profile.smooth.length - 1]);
+                  const id = await duplicateExpedition(uid, {
+                    name: `${label} (cópia)`, route: route.line, routeSource: route.source,
+                    putIn, takeOut, metrics, profile, waypoints,
+                  });
+                  navigate(`/e/${id}`);
+                } catch (e) {
+                  setError(`Não foi possível duplicar. ${e instanceof Error ? e.message : ''}`);
+                } finally { setBusy(null); }
+              }}><Copy />Duplicar</button>}
+            {saved && <button className="btn" title={dirty
+              ? 'Compartilhar — o link abre a última versão salva (há alterações pendentes)'
+              : 'Compartilhar link da expedição'}
+              onClick={() => void share()}>
+              {copied ? <><Check />Copiado</> : <><Share2 />Compartilhar</>}
+            </button>}
+            {saved && ownRoute && <OfflineButton uid={uid!} id={saved.id} />}
             <button className="btn" title="Exportar KML" onClick={() => {
               const name = label || 'Rota';
               downloadText(`${name.replace(/\s+/g, '-')}.kml`, exportKml({ name, line: route.line, putIn, takeOut, waypoints }));
             }}><Download />KML</button>
           </div>
-          <p role="status">{accountHint || (!label ? 'Dê um nome à rota para salvar.'
-            : busy === 'saving' ? 'Salvando rota…' : busy === 'deleting' ? 'Excluindo rota…' : clean ? 'Todas as alterações salvas.' : 'Alterações não salvas.')}</p>
+          <p role="status">{accountHint || (!label ? 'Dê um nome à expedição para salvar.'
+            : busy === 'saving' ? 'Salvando…' : busy === 'deleting' ? 'Excluindo…'
+            : dirty && saved ? 'Alterações não salvas — o link compartilha a última versão salva.'
+            : clean ? 'Todas as alterações salvas.' : 'Alterações não salvas.')}</p>
+          {notice && <p role="status">{notice}</p>}
         </>}
         {error && <p role="alert">{error}</p>}
       </>}
     </section>
     {active && children}
   </>;
+}
+
+/** Botão "Baixar para uso offline" com estado e atualização/remoção local. */
+function OfflineButton({ uid, id }: { uid: string; id: string }) {
+  const [pkg, setPkg] = useState<OfflinePackage | null>(null);
+  const [busy, setBusy] = useState<'down' | 'del' | null>(null);
+  const [fail, setFail] = useState('');
+  const updatedAtMs = useStore(s => s.expedition?.id === id ? s.expedition.updatedAtMs : null);
+  const state = busy === 'down' ? 'downloading'
+    : packageState(pkg, { updatedAtMs });
+
+  useEffect(() => {
+    let live = true;
+    getPackage(uid, id).then(p => { if (live) setPkg(p); });
+    return () => { live = false; };
+  }, [uid, id, state === 'downloading']);
+
+  async function download() {
+    setBusy('down');
+    setFail('');
+    try {
+      setPkg(await downloadPackage(uid, id));
+    } catch (e) {
+      setFail(e instanceof Error ? e.message : 'Falha no download.');
+    } finally { setBusy(null); }
+  }
+
+  async function remove() {
+    setBusy('del');
+    try { await removePackage(uid, id); setPkg(null); }
+    finally { setBusy(null); }
+  }
+
+  return <span className="offline">
+    {state === 'none' && <button className="btn" onClick={() => void download()}>
+      <HardDriveDownload />Baixar p/ offline</button>}
+    {state === 'downloading' && <button className="btn" disabled><HardDriveDownload />Baixando…</button>}
+    {state === 'ready' && <>
+      <span role="status" className="offline-ok"><Check />Disponível offline</span>
+      <button className="icon" title="Remover cópia local" aria-label="Remover cópia local"
+        disabled={busy === 'del'} onClick={() => void remove()}><Trash2 /></button>
+    </>}
+    {state === 'update' && <>
+      <button className="btn" onClick={() => void download()}>
+        <RefreshCw />Atualização disponível</button>
+      <button className="icon" title="Remover cópia local" aria-label="Remover cópia local"
+        disabled={busy === 'del'} onClick={() => void remove()}><Trash2 /></button>
+    </>}
+    {fail && <span role="alert">Falha: {fail} <button className="underline" onClick={() => void download()}>Tentar</button></span>}
+  </span>;
 }
 
 function Library({ uid, open, remove, reload, busy }: {
@@ -226,16 +335,16 @@ function Library({ uid, open, remove, reload, busy }: {
     listExpeditions(uid).then(result => {
       if (!active) return;
       setItems(result);
-      setStatus(result.length ? '' : 'Nenhuma rota salva ainda.');
+      setStatus(result.length ? '' : 'Nenhuma expedição salva ainda.');
     }).catch(() => {
-      if (active) setStatus('Não foi possível carregar as rotas.');
+      if (active) setStatus('Não foi possível carregar as expedições.');
     });
     return () => { active = false; };
   }, [uid, reload]);
 
   return <div className="library">
-    <h2><Bookmark />Rotas salvas</h2>
-    {!uid ? <p>Entre com o Google para abrir e salvar rotas.</p> : status && <p role="status">{status}</p>}
+    <h2><Bookmark />Expedições salvas</h2>
+    {!uid ? <p>Entre com o Google para abrir e salvar expedições.</p> : status && <p role="status">{status}</p>}
     {items.map(item => <div className="library-row" key={item.id}>
       <button className="open" onClick={() => open(item)}>
         <FolderOpen /><span className="truncate">{item.name}</span>
