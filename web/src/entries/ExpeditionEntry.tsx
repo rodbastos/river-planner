@@ -4,7 +4,7 @@ import App from '../App';
 import { useAccess } from '../lib/access';
 import { fetchSharedExpedition } from '../lib/expeditions';
 import { getPackage } from '../lib/offline';
-import { setSessionUser, useStore } from '../store';
+import { lastSessionUser, setSessionUser, useStore } from '../store';
 
 /**
  * /e/:id — uma interface de mapa para autores e visitantes.
@@ -36,11 +36,14 @@ export default function ExpeditionEntry() {
         setStatus('ready');
       } catch {
         // Sem resposta (modo avião, queda de rede): tenta a cópia baixada
-        // desta conta antes de declarar o link quebrado.
-        const pkg = user ? await getPackage(user.uid, id) : null;
+        // desta conta — ou da última sessão autorizada neste navegador —
+        // antes de declarar o link quebrado.
+        const pkgUid = user?.uid ?? lastSessionUser();
+        const pkg = pkgUid ? await getPackage(pkgUid, id) : null;
         if (!live) return;
         if (pkg) {
-          useStore.getState().loadDoc(pkg.payload, { editable: true, hydro: pkg.hydro });
+          const editable = !!user && invite === 'approved' && pkg.uid === user.uid;
+          useStore.getState().loadDoc(pkg.payload, { editable, hydro: pkg.hydro });
           setStatus('ready');
         } else {
           setStatus('missing');

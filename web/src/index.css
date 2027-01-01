@@ -101,6 +101,7 @@ dl > div:first-child dd { color: var(--river); }
 .library-row .icon { flex: none; width: auto; color: var(--muted); }
 .library-row .icon:hover:not(:disabled) { color: #ffaf96; }
 .library small { margin-left: auto; white-space: nowrap; font: 12px var(--mono); color: var(--muted); }
+.library .pkg { margin-left: 0; color: var(--river); }
 .library button svg { color: var(--muted); }
 .icon[aria-expanded] svg { transition: transform .15s; }
 .icon[aria-expanded=true] svg { transform: rotate(180deg); }

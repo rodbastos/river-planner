@@ -82,6 +82,17 @@ export async function removePackage(uid: string, expId: string): Promise<void> {
   await tx('readwrite', s => s.delete(`${uid}:${expId}`));
 }
 
+/** Margem lateral do corredor de download em km (~10% da extensão, mín. ~5 km). */
+export function corridorMarginKm(coords: LonLat[]): number {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const [x, y] of coords) {
+    if (x < w) w = x; if (x > e) e = x;
+    if (y < s) s = y; if (y > n) n = y;
+  }
+  if (!Number.isFinite(w)) return 0;
+  return Math.max(0.05, Math.max(e - w, n - s) * 0.1) * 111;
+}
+
 /** Margem do corredor de download: ~10% da extensão da rota, mín. ~5 km. */
 function corridorBounds(coords: LonLat[]): [number, number, number, number] {
   let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;

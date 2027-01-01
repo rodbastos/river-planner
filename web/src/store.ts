@@ -123,9 +123,19 @@ let sessionUid: string | null = (() => {
   try { return localStorage.getItem(LAST_UID_KEY) || null; } catch { return null; }
 })();
 export function setSessionUser(uid: string | null) {
+  // Visitante sem conta não apaga a última conta autorizada — queda de
+  // sessão remota não deve ser confundida com logout explícito (que usa
+  // clearSessionUser) e a cópia offline continua resolvível pelo uid salvo.
+  if (!uid) return;
   sessionUid = uid;
-  try { localStorage.setItem(LAST_UID_KEY, uid ?? ''); } catch { /* blocked */ }
+  try { localStorage.setItem(LAST_UID_KEY, uid); } catch { /* blocked */ }
 }
+export function clearSessionUser() {
+  sessionUid = null;
+  try { localStorage.removeItem(LAST_UID_KEY); } catch { /* blocked */ }
+}
+/** Última conta autenticada neste navegador — base do fallback offline. */
+export function lastSessionUser() { return sessionUid; }
 function sessionKey() { return `${SESSION_KEY}:${sessionUid ?? 'anon'}`; }
 
 function readSession(): SessionDoc | null {

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CircleUserRound, LogOut } from 'lucide-react';
 import { GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged, type User } from 'firebase/auth';
 import { auth, firebaseConfigured } from '../lib/firebase';
+import { clearSessionUser } from '../store';
 
 export default function AuthButton() {
   const [user, setUser] = useState<User | null>(null);
@@ -23,7 +24,7 @@ export default function AuthButton() {
           {user.displayName ?? user.email}
         </span>
         <button
-          onClick={() => void signOut(a)}
+          onClick={() => { clearSessionUser(); void signOut(a); }}
           className="icon" title="Sair"
         >
           <LogOut />

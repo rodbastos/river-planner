@@ -4,7 +4,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { Bookmark, Check, Copy, Download, FileUp, FolderOpen, HardDriveDownload, Pencil, Plus, RefreshCw, Route, Save, Share2, Trash2 } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { deleteExpedition, listExpeditions, saveExpedition, type Expedition } from '../lib/expeditions';
-import { downloadPackage, getPackage, removePackage, packageState, type OfflinePackage } from '../lib/offline';
+import { corridorMarginKm, downloadPackage, getPackage, listPackages, removePackage, packageState, type OfflinePackage } from '../lib/offline';
 import { lengthKm, metricsFor, processProfile, SAMPLE_STEP_M, PROFILE_ALGO_VERSION } from '../lib/geo';
 import { downloadText, exportKml } from '../lib/kmlExport';
 import { loadSession, persistSession, useStore } from '../store';
@@ -104,7 +104,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
     requestAnimationFrame(() => title.current?.focus());
   }
 
-  function open(item: Expedition) {
+  function open(item: { id: string }) {
     if (dirty && !window.confirm('Descartar as alterações não salvas desta rota?')) return;
     navigate(`/e/${item.id}`);
   }
@@ -275,6 +275,11 @@ function OfflineButton({ uid, id }: { uid: string; id: string }) {
   const [pkg, setPkg] = useState<OfflinePackage | null>(null);
   const [busy, setBusy] = useState<'down' | 'del' | null>(null);
   const [fail, setFail] = useState('');
+  const route = useStore(s => s.route);
+  const marginKm = route
+    ? corridorMarginKm(route.line.geometry.coordinates as LonLat[])
+    : 0;
+  const coverage = `traçado, marcadores, perfil e hidrografia numa faixa de ~${Math.round(marginKm)} km ao redor da rota`;
   const updatedAtMs = useStore(s => s.expedition?.id === id ? s.expedition.updatedAtMs : null);
   const state = busy === 'down' ? 'downloading'
     : packageState(pkg, { updatedAtMs });
@@ -302,7 +307,8 @@ function OfflineButton({ uid, id }: { uid: string; id: string }) {
   }
 
   return <span className="offline">
-    {state === 'none' && <button className="btn" onClick={() => void download()}>
+    {state === 'none' && <button className="btn" title={`Baixa ${coverage}`}
+      onClick={() => void download()}>
       <HardDriveDownload />Baixar p/ offline</button>}
     {state === 'downloading' && <button className="btn" disabled><HardDriveDownload />Baixando…</button>}
     {state === 'ready' && <>
@@ -324,23 +330,29 @@ function Library({ uid, open, remove, reload, busy }: {
   uid: string | null;
   reload: number;
   busy: boolean;
-  open: (item: Expedition) => void;
+  open: (item: { id: string }) => void;
   remove: (item: Expedition) => void;
 }) {
   const [items, setItems] = useState<Expedition[]>([]);
+  const [pkgs, setPkgs] = useState<OfflinePackage[]>([]);
   const [status, setStatus] = useState('Buscando rotas…');
   useEffect(() => {
     if (!uid) return;
     let active = true;
+    // As cópias baixadas vêm do IndexedDB — aparecem mesmo sem rede.
+    listPackages(uid).then(p => { if (active) setPkgs(p); });
     listExpeditions(uid).then(result => {
       if (!active) return;
       setItems(result);
       setStatus(result.length ? '' : 'Nenhuma expedição salva ainda.');
     }).catch(() => {
-      if (active) setStatus('Não foi possível carregar as expedições.');
+      if (active) setStatus('Sem resposta do servidor — só as cópias baixadas abrem.');
     });
     return () => { active = false; };
   }, [uid, reload]);
+
+  const remoteIds = new Set(items.map(i => i.id));
+  const offlineOnly = pkgs.filter(p => !remoteIds.has(p.expId));
 
   return <div className="library">
     <h2><Bookmark />Expedições salvas</h2>
@@ -349,8 +361,17 @@ function Library({ uid, open, remove, reload, busy }: {
       <button className="open" onClick={() => open(item)}>
         <FolderOpen /><span className="truncate">{item.name}</span>
         {item.metrics && <small>{item.metrics.lengthKm.toFixed(1).replace('.', ',')} km</small>}
+        {pkgs.some(p => p.expId === item.id) &&
+          <small className="pkg" title="Cópia baixada — abre sem internet">offline</small>}
       </button>
       <button className="icon" title={`Excluir ${item.name}`} aria-label={`Excluir ${item.name}`} disabled={busy} onClick={() => remove(item)}><Trash2 /></button>
+    </div>)}
+    {offlineOnly.map(p => <div className="library-row" key={p.expId}>
+      <button className="open" onClick={() => open({ id: p.expId })}
+        title="Cópia baixada — abre sem internet">
+        <HardDriveDownload /><span className="truncate">{p.name}</span>
+        <small className="pkg">offline</small>
+      </button>
     </div>)}
   </div>;
 }

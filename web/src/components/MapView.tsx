@@ -209,6 +209,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const picking = useStore(s => s.picking);
   const notice = useStore(s => !s.sidebarOpen && (s.profileLoading ? 'Extraindo perfil…' : s.profileError));
   const providerId = useStore(s => s.providerId);
+  const readOnly = useStore(s => s.readOnly);
   const offlineMap = useStore(s => !!s.offlineHydro);
   const provider = offlineMap ? offlineProvider : getProvider(providerId);
   const basemaps = listProviders();
@@ -216,6 +217,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const [layers, setLayers] = useState(false);
   const rivers = useStore(s => s.rivers);
   const [layerStatus, setLayerStatus] = useState('');
+  const [online, setOnline] = useState(navigator.onLine);
   const coords = useRef<HTMLSpanElement>(null);
   const [captureDate, setCaptureDate] = useState<{ label: string;
     hydro?: { cota: number | null; vazao: number | null } | null } | null>(null);
@@ -666,6 +668,14 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   }, [route]);
 
   useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
+  }, []);
+
+  useEffect(() => {
     const cancel = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       setLayers(false);
@@ -730,7 +740,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     </div>
     <button className="floating locate" title={route ? 'Enquadrar rota' : 'Centralizar mapa'}
       onClick={() => mapRef.current && frame(mapRef.current)}><Expand /></button>
-    <button className={`floating gps ${gps === 'on' ? 'active' : ''} ${gpsStale ? 'stale' : ''}`}
+    {!readOnly && <button className={`floating gps ${gps === 'on' ? 'active' : ''} ${gpsStale ? 'stale' : ''}`}
       title={gps === 'on'
         ? (gpsStale ? 'GPS ligado — leitura desatualizada' : 'Desligar GPS')
         : gps === 'denied' ? 'GPS: acesso negado nas permissões do navegador'
@@ -738,7 +748,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       aria-pressed={gps === 'on'} aria-label="GPS"
       onClick={toggleGps}>
       {gps === 'denied' ? <LocateOff /> : gps === 'on' ? <LocateFixed /> : <Locate />}
-    </button>
+    </button>}
     {gps === 'on' && !gpsFollow && gpsPos.current && <button className="floating gps-recenter"
       title="Recentrar na sua posição"
       onClick={() => {
@@ -750,7 +760,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       Localização negada — libere nas permissões do navegador.<X /></button>}
     {gps === 'unavailable' && <button className="toast" onClick={() => setGps('off')}>
       Geolocalização indisponível neste aparelho/contexto.<X /></button>}
-    {offlineMap && navigator.onLine === false && <div className="floating offline-flag">
+    {!online && <div className="floating offline-flag">
       Modo avião — telemetria, fotos novas e recálculos indisponíveis.</div>}
     {picking && <button className="toast" onClick={() => useStore.setState({ picking: null })}>
       {picking === 'waypoint' ? 'Toque no mapa para adicionar marcadores' :
