@@ -61,6 +61,7 @@ export interface Waypoint {
 }
 
 export const WAYPOINT_DEFAULT_COLOR = '#f59e0b';
+export const MARKER_COLORS = ['#f59e0b', '#f87171', '#f472b6', '#a78bfa', '#38bdf8', '#52e2c0'];
 
 export type ChartMode = 'elevation' | 'slope' | 'telemetry' | 'images';
 

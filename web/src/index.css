@@ -147,10 +147,19 @@ dl > div:first-child dd { color: var(--river); }
   display: inline-flex; align-items: center; margin-top: 8px; font-size: 12px;
   color: var(--ink); text-decoration: none; min-height: 30px;
 }
-.marker-pop .pop-photos { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.marker-pop .pop-photos { display: flex; flex-wrap: wrap; gap: 6px; }
 .marker-pop .pop-photos img {
   display: block; max-width: 108px; max-height: 76px; border-radius: 6px;
 }
+.marker-pop-edit { display: grid; gap: 10px; min-width: 230px; white-space: normal; }
+.marker-pop-edit p { margin: 0; }
+.marker-pop-edit .field { margin-top: 0; }
+.marker-pop-edit .marker-actions a.btn {
+  margin-top: 0; justify-content: center; font-weight: 700; min-height: 36px;
+  color: var(--muted); transition: background .15s, color .15s;
+}
+.marker-pop-edit .marker-actions a.btn:hover { background-color: var(--raised); color: #fff; }
+.marker-pop-edit .pop-obs { font-size: 12px; white-space: pre-line; }
 .marker-pop.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--surface); }
 .marker-pop.maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--surface); }
 .marker-pop.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--surface); }

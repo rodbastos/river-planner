@@ -8,14 +8,12 @@ import RouteWarning from './RouteWarning';
 import RouteManager from './RouteManager';
 import type { Choice, HydroInfo } from '../lib/hydro';
 import { nearbyNamed, type Poi } from '../lib/osm';
-import { WAYPOINT_DEFAULT_COLOR, type LonLat, type Waypoint } from '../types';
+import { MARKER_COLORS, WAYPOINT_DEFAULT_COLOR, type LonLat, type Waypoint } from '../types';
 
 function fmt(v: number | null | undefined, digits = 1, suffix = ''): string {
   if (v == null || Number.isNaN(v)) return '—';
   return v.toLocaleString('pt-BR', { maximumFractionDigits: digits }) + suffix;
 }
-
-const MARKER_COLORS = ['#f59e0b', '#f87171', '#f472b6', '#a78bfa', '#38bdf8', '#52e2c0'];
 
 
 function RiverList({ info }: { info: HydroInfo }) {
