@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: firebase-deploy
+  group: firebase-deploy-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
