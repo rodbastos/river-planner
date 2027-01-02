@@ -7,7 +7,7 @@ import { deleteExpedition, listExpeditions, saveExpedition, type Expedition } fr
 import { corridorMarginKm, downloadPackage, getPackage, listPackages, removePackage, packageState, type OfflinePackage } from '../lib/offline';
 import { lengthKm, metricsFor, processProfile, SAMPLE_STEP_M, PROFILE_ALGO_VERSION } from '../lib/geo';
 import { downloadText, exportKml } from '../lib/kmlExport';
-import { loadSession, persistSession, useStore } from '../store';
+import { activeImagePoints, loadSession, persistSession, useStore } from '../store';
 import type { LonLat, RouteData, Waypoint } from '../types';
 
 interface SavedRoute {
@@ -307,7 +307,7 @@ function OfflineButton({ uid, id }: { uid: string; id: string }) {
   const marginKm = route
     ? corridorMarginKm(route.line.geometry.coordinates as LonLat[])
     : 0;
-  const coverage = `traçado, marcadores, perfil e hidrografia numa faixa de ~${Math.round(marginKm)} km ao redor da rota`;
+  const coverage = `traçado, marcadores, perfil, hidrografia e fotos numa faixa de ~${Math.round(marginKm)} km ao redor da rota`;
   const updatedAtMs = useStore(s => s.expedition?.id === id ? s.expedition.updatedAtMs : null);
   const state = busy === 'down' ? 'downloading'
     : packageState(pkg, { updatedAtMs });
@@ -326,10 +326,21 @@ function OfflineButton({ uid, id }: { uid: string; id: string }) {
       // O perfil calculado na sessão cobre documento salvo antes do fim do cálculo.
       const st = useStore.getState();
       const profile = st.expedition?.id === id ? st.profile : null;
+      // Painel de imagens nunca aberto? Busca agora para incluir as fotos.
+      const all = st.images
+        ?? await st.fetchImages().then(() => useStore.getState().images);
+      // Mesma filtragem visível do painel — pontos/fontes fora não vão no pacote.
+      const pointSel = activeImagePoints(useStore.getState());
+      const srcSel = useStore.getState().imageSources;
+      const photos = all?.filter(p =>
+        (!pointSel || pointSel.has(p.wpid ?? '')) &&
+        (!srcSel.size || srcSel.has(p.source)));
       setPkg(await downloadPackage(uid, id, {
         profile,
+        photos,
         onProgress: (phase, done, total) => setProgress(
-          phase === 'imagens' ? `Imagens ${done}/${total}` : 'Hidrografia…'),
+          phase === 'imagens' ? `Imagens ${done}/${total}`
+            : phase === 'fotos' ? `Fotos ${done}/${total}` : 'Hidrografia…'),
       }));
     } catch (e) {
       setFail(e instanceof Error ? e.message : 'Falha no download.');

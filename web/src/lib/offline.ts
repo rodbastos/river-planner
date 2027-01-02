@@ -3,8 +3,9 @@ import type { FeatureCollection } from 'geojson';
 import type { Timestamp } from 'firebase/firestore';
 import { hydro } from './hydro';
 import { esriTileUrl } from './basemaps';
+import { thumbAt } from './commons';
 import { fetchSharedExpedition, type SharedExpedition } from './expeditions';
-import type { ElevationProfile, LonLat } from '../types';
+import type { ElevationProfile, GeoPhoto, LonLat } from '../types';
 
 /**
  * Pacotes offline (IndexedDB `ygara-offline`): uma cópia por conta e
@@ -32,6 +33,8 @@ export interface OfflinePackage {
   hydro: FeatureCollection;
   /** Quantos tiles de imagem do corredor foram gravados no cache (0 = sem imagem). */
   imagery?: number;
+  /** Lista do painel de imagens no momento do download (thumbs no cache `ygara-photos`). */
+  photos?: GeoPhoto[];
 }
 
 export type DownloadState =
@@ -189,24 +192,43 @@ function imageryUrls(route: SharedExpedition['route']): string[] {
   }
 }
 
-/** Pré-baixa os tiles no cache do SW, 8 por vez; pula os já cacheados. */
-async function prefetchImagery(urls: string[], onProgress?: (done: number, total: number) => void): Promise<number> {
+/** Pré-baixa URLs num cache do SW, 8 por vez; pula as já gravadas. */
+async function prefetchUrls(cacheName: string, urls: string[], onProgress?: (done: number, total: number) => void): Promise<number> {
   if (!('caches' in window)) return 0;
-  const cache = await caches.open(IMAGERY_CACHE);
+  const cache = await caches.open(cacheName);
   let done = 0, stored = 0;
   const pull = async (url: string) => {
     try {
-      if (!(await cache.match(url))) {
-        const res = await fetch(url);
-        if (res.ok) { await cache.put(url, res); stored++; }
-      } else stored++;
-    } catch { /* tile falhou — segue sem ele */ }
+      if (await cache.match(url)) { stored++; return; }
+      // Sem CORS o fetch rejeita — tenta no-cors e grava a resposta opaca,
+      // que o SW serve normalmente para <img>.
+      let res = await fetch(url).catch(() => null);
+      if (!res) res = await fetch(url, { mode: 'no-cors' }).catch(() => null);
+      if (res && (res.ok || res.type === 'opaque')) { await cache.put(url, res); stored++; }
+    } catch { /* falhou — segue sem ela */ }
     onProgress?.(++done, urls.length);
   };
   for (let i = 0; i < urls.length; i += 8) {
     await Promise.all(urls.slice(i, i + 8).map(pull));
   }
   return stored;
+}
+
+// --- Fotos do painel de imagens -------------------------------------------
+
+/** Cache do runtimeCaching do SW para thumbs/ampliadas das fontes de foto. */
+const PHOTO_CACHE = 'ygara-photos';
+/** Teto de fotos com imagem pré-baixada por pacote (thumb + ampliada cada). */
+const PHOTO_MAX = 200;
+
+/** Thumb (grade) + ampliada (lightbox, 1280 px no Commons) de cada foto. */
+function photoUrls(photos: GeoPhoto[]): string[] {
+  const urls = new Set<string>();
+  for (const p of photos.slice(0, PHOTO_MAX)) {
+    urls.add(p.thumb);
+    urls.add(p.source === 'commons' ? thumbAt(p.thumb, 1280) : p.url);
+  }
+  return [...urls];
 }
 
 /**
@@ -218,8 +240,10 @@ async function prefetchImagery(urls: string[], onProgress?: (done: number, total
 export async function downloadPackage(uid: string, expId: string, opts: {
   current?: SharedExpedition;
   profile?: ElevationProfile | null;
+  /** Lista do painel de imagens — vai para o pacote e tem as imagens pré-baixadas. */
+  photos?: GeoPhoto[] | null;
   imagery?: boolean;
-  onProgress?: (phase: 'hidrografia' | 'imagens', done: number, total: number) => void;
+  onProgress?: (phase: 'hidrografia' | 'imagens' | 'fotos', done: number, total: number) => void;
 } = {}): Promise<OfflinePackage> {
   const exp = opts.current ?? await fetchSharedExpedition(expId);
   if (!exp.route?.geometry?.coordinates?.length) {
@@ -233,7 +257,11 @@ export async function downloadPackage(uid: string, expId: string, opts: {
   let imagery = 0;
   if (opts.imagery !== false) {
     const urls = imageryUrls(exp.route);
-    imagery = await prefetchImagery(urls, (d, t) => opts.onProgress?.('imagens', d, t));
+    imagery = await prefetchUrls(IMAGERY_CACHE, urls, (d, t) => opts.onProgress?.('imagens', d, t));
+  }
+  if (opts.photos?.length) {
+    await prefetchUrls(PHOTO_CACHE, photoUrls(opts.photos),
+      (d, t) => opts.onProgress?.('fotos', d, t));
   }
   const pkg: OfflinePackage = {
     key: `${uid}:${expId}`,
@@ -245,6 +273,7 @@ export async function downloadPackage(uid: string, expId: string, opts: {
     payload: exp,
     hydro,
     imagery,
+    photos: opts.photos?.length ? opts.photos : undefined,
   };
   // Validação mínima antes de marcar como pronto.
   if (!pkg.payload.name || pkg.hydro.features.length === 0) {

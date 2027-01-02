@@ -29,6 +29,15 @@ export default defineConfig({
             cacheName: 'ygara-basemap',
             expiration: { maxEntries: 4000, maxAgeSeconds: 60 * 24 * 3600 },
           },
+        }, {
+          // Fotos do painel de imagens (Commons, iNat, Flickr, usuários) —
+          // o pacote offline pré-grava neste cache; vistas online ficam de quebra.
+          urlPattern: /^https:\/\/(upload\.wikimedia\.org|live\.staticflickr\.com|static\.inaturalist\.org|inaturalist-open-data\.s3\.amazonaws\.com|firebasestorage\.googleapis\.com)\//,
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'ygara-photos',
+            expiration: { maxEntries: 1500, maxAgeSeconds: 90 * 24 * 3600 },
+          },
         }],
       },
     }),

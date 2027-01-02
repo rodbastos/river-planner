@@ -26,6 +26,9 @@ function markerMap(putIn: GeoPhoto['point'] | null, waypoints: { id: string; not
   return markers;
 }
 
+/** Rótulo/cor das fotos sem ponto nomeado próximo (wpid ''). */
+const NO_POINT = { label: 'Sem ponto', color: '#64748b' };
+
 const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
 const distLabel = (m: number) => m >= 950 ? `${fmt(m / 1000)} km` : `${Math.round(m)} m`;
 const fmtDate = (iso: string) => iso.length === 4 ? iso
@@ -98,13 +101,14 @@ export default function ImagesPanel() {
   const markers = markerMap(putIn, waypoints, takeOut);
   const pointOptions: FilterOption[] = [...markers.entries()]
     .map(([id, m]) => ({ id, label: m.label, color: m.color }));
+  if (images?.some(p => !p.wpid)) pointOptions.push({ id: '', ...NO_POINT });
   const sourceOptions: FilterOption[] = [
     { id: 'commons', label: 'Wikimedia Commons' },
     { id: 'inat', label: 'iNaturalist' },
     ...(flickrEnabled ? [{ id: 'flickr', label: 'Flickr' }] : []),
     { id: 'user', label: 'Usuários' },
   ];
-  const pointFilter = activeImagePoints({ imagePoints: pointsSel, putIn, takeOut, waypoints });
+  const pointFilter = activeImagePoints({ imagePoints: pointsSel, putIn, takeOut, waypoints, images });
   const sourceFilter = sourcesSel.size ? sourcesSel : null;
   const photos = (images ?? [])
     .filter(p => !pointFilter || pointFilter.has(p.wpid ?? ''));
@@ -205,7 +209,7 @@ export function PhotoLightbox() {
                 st().addWaypoint(sel.point, {
                   note: sel.name.slice(0, 80),
                   obs: [sel.date && `Foto: ${fmtDate(sel.date)}`, sel.artist, sel.license]
-                    .filter(Boolean).join(' · ') + `\n${sel.page}`,
+                    .filter(Boolean).join(' · '),
                 });
                 setSel(null);
               }}><MapPinPlus />Ponto</button>

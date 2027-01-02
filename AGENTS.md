@@ -185,17 +185,20 @@ Firestore/Storage.
   `geo.ts/distToLineM` ≤ `imageRadius` — só ficam as do corredor. Sem rota, os centros são os
   pontos nomeados (put-in `wpid 'putin'`, marcadores, take-out `'takeout'`) com o raio do seletor.
   Resultados ficam em
-  `images` na store (lista plana, dedupe por `pageId`; cada foto ganha `wpid`/`dist` do ponto nomeado mais
-  próximo; caches separados em memória: Commons, iNaturalist, Flickr e fotos de usuários por
+  `images` na store (lista plana, dedupe por `pageId`; cada foto só herda `wpid`/`dist` do ponto nomeado
+  quando está a ≤50 m dele — `IMAGE_POINT_LINK_M`; mais longe fica `wpid ''` e vira o grupo "Sem ponto",
+  ordenado pelo km do rio (`nearestPointOnLine`) depois dos grupos nomeados; caches separados em memória:
+  Commons, iNaturalist, Flickr e fotos de usuários por
   coordenada+raio da busca); rota/ponto/raio/fontes alterados com o painel aberto refazem a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
-  única ordenada por ponto+distância, com badge colorido do ponto em cada card, **filtros
+  única ordenada por ponto+distância, com badge colorido do ponto em cada card (não-atribuídas ficam sem
+  badge; pseudo-id `''` "Sem ponto" em `namedPointIds` enquanto existirem), **filtros
   multi-select** de pontos e de fontes (`FilterSelect` — dropdowns com switches; `imagePoints`/`imageSources`
   na store, sets vazias = todos/todas; ids de pontos inexistentes são podados num subscribe) —
   fontes desmarcadas nem são consultadas, e os filtros persistem em
   `river-planner:image-filters:v1` (localStorage) e no campo `imageFilters` do doc `expeditions`
   (salvo no `saveExpedition`, devolvido sanitizado por `expedition_get`, aplicado no `loadDoc`)
   — e raio (500 m–10 km, `IMAGE_RADII`), lightbox com "Ver no mapa"/link pro Commons e botão que cria um
-  marcador comum na coordenada da foto (nota=título, obs=data/autor/licença/URL). O X em cada card
+  marcador comum na coordenada da foto (nota=título, obs=data/autor/licença). O X em cada card
   oculta a foto (`hiddenImages` na store, persistido em `river-planner:hidden-images:v1`).
   As posições das fotos vão para o source `photos` no mapa (ícone SDF de câmera
   `wp-photo`, lilás `#c4b5fd`; popup com thumbnail) — exceto as
@@ -311,12 +314,18 @@ Firestore/Storage.
   (`lib/offline.ts`, chave `${uid}:${expId}`): payload + hidrografia do corredor
   via `hydro('view')` (margem `corridorMarginKm` ~10%/5 km) + tiles Esri do
   corredor (`corridorTiles`, margem ~4 km, zooms 9–13 adaptivos ao teto de 900
-  tiles, gravados no cache `ygara-basemap` que o runtimeCaching do SW serve) —
+  tiles, gravados no cache `ygara-basemap` que o runtimeCaching do SW serve) +
+  as fotos do painel de imagens (lista `pkg.photos` — o subconjunto visível no
+  painel na hora do download, filtros de ponto/fonte aplicados — restaurada no `loadDoc`,
+  thumbs + ampliadas pré-baixadas no cache `ygara-photos` — mesmo do
+  runtimeCaching para `upload.wikimedia.org`/`staticflickr`/`inaturalist`/
+  `firebasestorage`, teto `PHOTO_MAX` 200; `fetchImages` nem roda sem rede e
+  preserva a lista) —
   **pré-download de tiles Esri é zona cinzenta nos termos da Esri** (cache
   temporário é permitido; volume questionável — decisão do dono da chave).
   Se o doc salvo não tem `profileJson` (salvo antes do cálculo), o pacote usa
   o perfil da sessão (`opts.profile`). Versão por `updatedAt`; botão "Baixar
-  p/ offline" no RouteManager (só dono) com progresso hidrografia/imagens.
+  p/ offline" no RouteManager (só dono) com progresso hidrografia/imagens/fotos.
   A lista de `/app` mostra os pacotes baixados (badge "offline") mesmo sem rede.
   Mapa offline = `offlineProvider` (fundo escuro + raster Esri do cache —
   tile ausente falha transparente — + hidro baixada no source `hydro`).

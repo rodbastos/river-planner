@@ -3,6 +3,7 @@ import { httpsCallable } from 'firebase/functions';
 import { doc, getDoc } from 'firebase/firestore';
 import { lineString, point as tpoint } from '@turf/helpers';
 import distance from '@turf/distance';
+import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { hydro, type Choice, type Candidate, type Queries } from './lib/hydro';
 import type { Feature, FeatureCollection, LineString } from 'geojson';
 import { auth, db, fns } from './lib/firebase';
@@ -37,6 +38,8 @@ const IMAGE_FETCH_RADIUS_M = 10_000;
 const IMAGE_MAX_CENTERS = 60;
 /** Limite de resultados por centro no geosearch do Commons (máx. 500). */
 const IMAGE_COMMONS_LIMIT = 250;
+/** Foto só herda o ponto nomeado colada nele — mais longe fica "sem ponto". */
+const IMAGE_POINT_LINK_M = 50;
 const IMAGE_SOURCES: GeoPhoto['source'][] = ['commons', 'inat', 'flickr', 'user'];
 
 function loadImageFilters() {
@@ -70,15 +73,19 @@ function imageFiltersState(f: ImageFilters | null | undefined) {
   };
 }
 
-/** Ids dos pontos nomeados atuais (put-in, marcadores, take-out). */
-function namedPointIds(s: { putIn: LonLat | null; takeOut: LonLat | null; waypoints: Waypoint[] }) {
-  return new Set([...(s.putIn ? ['putin'] : []), ...s.waypoints.map(w => w.id),
+/** Ids filtráveis no painel de imagens: pontos nomeados + '' = fotos sem ponto. */
+function namedPointIds(s: { putIn: LonLat | null; takeOut: LonLat | null; waypoints: Waypoint[];
+  images?: GeoPhoto[] | null }) {
+  const ids = new Set([...(s.putIn ? ['putin'] : []), ...s.waypoints.map(w => w.id),
     ...(s.takeOut ? ['takeout'] : [])]);
+  if (s.images?.some(p => !p.wpid)) ids.add('');
+  return ids;
 }
 
 /** Seleção do filtro de pontos, podada aos ids atuais; null = sem filtro (todos). */
 export function activeImagePoints(
-  s: { imagePoints: Set<string>; putIn: LonLat | null; takeOut: LonLat | null; waypoints: Waypoint[] },
+  s: { imagePoints: Set<string>; putIn: LonLat | null; takeOut: LonLat | null;
+    waypoints: Waypoint[]; images?: GeoPhoto[] | null },
 ) {
   const valid = namedPointIds(s);
   const eff = new Set([...s.imagePoints].filter(id => valid.has(id)));
@@ -343,6 +350,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
   loadDoc: (exp: SharedExpedition, opts: {
     editable: boolean;
     hydro?: FeatureCollection | null;
+    /** Fotos do painel salvas no pacote offline. */
+    photos?: GeoPhoto[] | null;
   }) => void;
 }
 
@@ -600,6 +609,13 @@ export const useStore = create<AppState>((set, get) => ({
   }),
   setPhotoView: (p) => set({ photoView: p }),
   fetchImages: async (force = false) => {
+    // Sem rede as fontes externas não respondem — preserva as fotos do pacote.
+    if (!navigator.onLine) {
+      set({ imagesLoading: false, imagesError: get().images?.length
+        ? 'Sem conexão — mostrando as fotos salvas no pacote offline.'
+        : 'Sem conexão — a busca de fotos precisa de internet.' });
+      return;
+    }
     const { waypoints, putIn, takeOut, imageRadius, route, imageSources } = get();
     // Pontos nomeados: atribuição das fotos (wpid) e centros quando não há rota.
     const named = [
@@ -691,15 +707,21 @@ export const useStore = create<AppState>((set, get) => ({
       ? merged.filter(p => distToLineM(line, p.point) <= imageRadius)
       : merged;
     const order = new Map(named.map((c, i) => [c.id, i]));
-    // Cada foto fica atribuída ao ponto nomeado mais próximo dela.
+    // Só foto colada num ponto nomeado herda o rótulo dele; o resto fica "sem
+    // ponto" (wpid '') e ordena pelo km ao longo do rio, depois dos grupos.
     const images = inside.map(p => {
       let wpid = '', dist = Infinity;
       for (const c of named) {
         const d = distance(tpoint(p.point), tpoint(c.point), { units: 'meters' });
         if (d < dist) { dist = d; wpid = c.id; }
       }
-      return { ...p, wpid, dist: dist === Infinity ? 0 : dist };
-    }).sort((a, b) => (order.get(a.wpid) ?? 0) - (order.get(b.wpid) ?? 0) || a.dist - b.dist);
+      if (dist > IMAGE_POINT_LINK_M) wpid = '';
+      return { p: { ...p, wpid, dist: dist === Infinity ? 0 : dist },
+        ord: order.get(wpid) ?? order.size,
+        pos: wpid || !line ? dist
+          : nearestPointOnLine(line, tpoint(p.point), { units: 'kilometers' })
+              .properties?.location ?? dist };
+    }).sort((a, b) => a.ord - b.ord || a.pos - b.pos).map(t => t.p);
     set({ images, imagesLoading: false,
       imagesError: [
         want('commons') && failed === centers.length
@@ -955,7 +977,7 @@ export const useStore = create<AppState>((set, get) => ({
     });
   },
 
-  loadDoc: (exp, { editable, hydro: hydroData }) => {
+  loadDoc: (exp, { editable, hydro: hydroData, photos }) => {
     nextRequest();
     const profile = exp.profile?.raw?.some(v => v != null)
       ? processProfile(exp.route, exp.profile)
@@ -983,7 +1005,7 @@ export const useStore = create<AppState>((set, get) => ({
       profile,
       profileLoading: false,
       profileError: null,
-      images: null,
+      images: photos ?? null,
       imagesLoading: false,
       imagesError: null,
       ...imageFiltersState(exp.imageFilters),

@@ -43,7 +43,7 @@ export default function ExpeditionEntry() {
         if (!live) return;
         if (pkg) {
           const editable = !!user && invite === 'approved' && pkg.uid === user.uid;
-          useStore.getState().loadDoc(pkg.payload, { editable, hydro: pkg.hydro });
+          useStore.getState().loadDoc(pkg.payload, { editable, hydro: pkg.hydro, photos: pkg.photos });
           setStatus('ready');
         } else {
           setStatus('missing');
