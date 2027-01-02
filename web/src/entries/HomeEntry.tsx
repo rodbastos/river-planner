@@ -4,6 +4,7 @@ import { Check, Download, Globe, Map } from 'lucide-react';
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { useAccess } from '../lib/access';
+import { inviteStatus } from '../lib/invite';
 import { Wordmark } from '../components/Logo';
 import Landscape from '../components/Landscape';
 
@@ -52,7 +53,10 @@ export default function HomeEntry() {
   async function signIn() {
     if (!auth || busy) return;
     setBusy(true);
-    try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+    try {
+      const cred = await signInWithPopup(auth, new GoogleAuthProvider());
+      if (await inviteStatus(cred.user) === 'approved') nav('/app');
+    }
     catch { /* popup fechado */ }
     finally { setBusy(false); }
   }
