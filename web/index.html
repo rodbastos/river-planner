@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Ygara — Planeje e navegue expedições nos rios do Brasil</title>
+    <title>Ygar.app — Planeje e navegue pelos rios do Brasil</title>
     <meta name="description" content="Trace sua expedição de embarque a desembarque sobre os rios do Brasil, veja onde a correnteza aperta, marque corredeiras e acampamentos, compartilhe por link e navegue com o GPS mesmo sem sinal." />
     <meta name="theme-color" content="#0e1c27" />
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -17,10 +17,14 @@
       .home-hero svg { display: block; width: 100%; height: 100%; }
       .home-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(#0e1c2700 42%, #0e1c27); }
       .home-card { position: relative; max-width: 560px; width: 100%; margin-top: -64px; padding: 0 24px; }
-      .home-card .brand { display: flex; align-items: center; gap: 9px; font-size: 30px; font-weight: 800; letter-spacing: -.9px; margin-bottom: 20px; }
+      .home-card .brand { display: flex; align-items: center; gap: 9px; font-size: clamp(40px, 11vw, 56px); font-weight: 800; letter-spacing: -.9px; margin-bottom: 4px; }
       .wordmark { display: inline-flex; align-items: center; }
-      .wordmark svg { height: 1.1em; aspect-ratio: 490 / 520; color: #52e2c0; }
+      .wordmark svg { height: 1.1em; aspect-ratio: 490 / 520; color: #52e2c0;
+        filter: drop-shadow(0 8px 20px #0009) drop-shadow(0 0 26px #52e2c02e); }
       .wordmark b { font-weight: 800; margin-left: -0.18em; letter-spacing: 0.02em; }
+      .wordmark b strong { color: #52e2c0; }
+      .home-tag { margin: 0 0 22px; font-size: 12.5px; letter-spacing: .04em; color: #a2b6c2; }
+      .home-tag i { color: #52e2c0; font-weight: 700; }
       .home-card h1 { font-size: 24px; font-weight: 800; letter-spacing: -.4px; margin-bottom: 14px; }
       .home-card p, .home-feats { font-size: 14px; color: #a2b6c2; }
       .home-feats { padding-left: 20px; line-height: 1.9; }
@@ -59,9 +63,10 @@
         </g>
       </svg></div>
       <div class="home-card">
-        <div class="brand"><span class="wordmark" role="img" aria-label="Ygara"><svg viewBox="140 140 490 520" fill="none" aria-hidden="true"><path fill="currentColor" d="M150 153.6 H272 C272 182 283 208 301 226 L365 290 C371 302 379 310 384 314 C389 310 397 302 403 290 L467 226 C485 208 496 182 496 153.6 H618 C618 203 598 251 560 289 L476 355 C446 388 439 418 439 450 V514 C439 565 415 608 384 650 C353 608 329 565 329 514 V450 C329 418 322 388 292 355 L208 289 C170 251 150 203 150 153.6 Z" /></svg><b aria-hidden="true">gara</b></span></div>
-        <h1>Planeje e navegue expedições nos rios do Brasil</h1>
-        <p>O Ygara traça o caminho da sua descida ou subida sobre o mapa dos rios, mostra onde a correnteza aperta e guarda corredeiras, acampamentos e pontos de apoio. Depois é só mandar o link para quem vai junto — e levar tudo no bolso, mesmo sem sinal.</p>
+        <div class="brand"><span class="wordmark" role="img" aria-label="Ygar.app"><svg viewBox="140 140 490 520" fill="none" aria-hidden="true"><path fill="currentColor" d="M150 153.6 H272 C272 182 283 208 301 226 L365 290 C371 302 379 310 384 314 C389 310 397 302 403 290 L467 226 C485 208 496 182 496 153.6 H618 C618 203 598 251 560 289 L476 355 C446 388 439 418 439 450 V514 C439 565 415 608 384 650 C353 608 329 565 329 514 V450 C329 418 322 388 292 355 L208 289 C170 251 150 203 150 153.6 Z" /></svg><b aria-hidden="true">gar<strong>.</strong>app</b></span></div>
+        <p class="home-tag">de <i>ygarapé</i> — “caminho na água” em tupi</p>
+        <h1>Planeje e navegue pelos rios do Brasil</h1>
+        <p>O Ygar.app traça o caminho da sua descida ou subida sobre o mapa dos rios, mostra onde a correnteza aperta e guarda corredeiras, acampamentos e pontos de apoio. Depois é só mandar o link para quem vai junto — e levar tudo no bolso, mesmo sem sinal.</p>
         <ul class="home-feats">
           <li>Trace o trajeto de embarque a desembarque com poucos toques</li>
           <li>Veja onde o rio corre mais e o nível da água nas estações</li>
@@ -76,8 +81,8 @@
         <p>Carregando o aplicativo…</p>
       </div>
       <footer class="home-footer">
-        <strong>Ygara.app — Software livre para explorar os rios brasileiros.</strong>
-        <span>Uma ferramenta colaborativa para planejar, navegar e documentar expedições fluviais, construída por pessoas que amam os rios e acreditam que o conhecimento sobre eles deve ser compartilhado.</span>
+        <strong>Ygar.app — Software livre para explorar os rios brasileiros.</strong>
+        <span>Um projeto sem fins comerciais para planejar, navegar e documentar expedições fluviais, construído por pessoas que amam os rios e acreditam que o conhecimento sobre eles deve ser compartilhado.</span>
       </footer>
     </main></div>
     <script>

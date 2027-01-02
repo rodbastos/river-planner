@@ -165,7 +165,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   async function share() {
     if (!saved) return;
     const url = `${location.origin}/e/${saved.id}`;
-    const data = { title: label, text: `Expedição “${label}” no Ygara`, url };
+    const data = { title: label, text: `Expedição “${label}” no Ygar.app`, url };
     try {
       if (navigator.share) { await navigator.share(data); return; }
       throw 'copy';

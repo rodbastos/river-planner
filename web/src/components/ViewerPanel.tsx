@@ -51,7 +51,7 @@ export default function ViewerPanel() {
   async function share() {
     if (!expedition) return;
     const url = shareUrl(expedition.id);
-    const data = { title: expedition.name, text: `Expedição “${expedition.name}” no Ygara`, url };
+    const data = { title: expedition.name, text: `Expedição “${expedition.name}” no Ygar.app`, url };
     try {
       if (navigator.share) { await navigator.share(data); return; }
       throw 'copy';

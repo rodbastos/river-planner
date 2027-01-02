@@ -155,7 +155,7 @@ function offlineStyle(): StyleSpecification {
 
 export const offlineProvider: BasemapProvider = {
   id: 'offline',
-  label: 'Ygara offline',
+  label: 'Ygar.app offline',
   style: offlineStyle,
 };
 

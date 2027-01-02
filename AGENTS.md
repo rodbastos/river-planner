@@ -234,10 +234,11 @@ dono da chave, invisíveis ao ygarapp) ou numa chave própria.
   do Rio Grande, MG (quedas reais e falsos positivos conhecidos) — monta a rota na BHO6 local,
   amostra via `tools/elevbench/sample.py` (venv de `functions/`) e gera `report.txt`/`report.json`.
 
-## Ygara — beta aberto (rotas, compartilhamento, offline)
+## Ygar.app — beta aberto (rotas, compartilhamento, offline)
 
-- **Nome visível**: Ygara (HomeEntry, TopBar, index.html, manifest). O projeto Firebase
-  continua `river-planner`.
+- **Nome visível**: Ygar.app (HomeEntry, TopBar, index.html, manifest) — de *ygarapé*,
+  "caminho na água" em tupi; no wordmark o ponto usa a cor do rio (`--river`). O projeto
+  Firebase continua `river-planner`.
 - **Home `/`**: hero com paisagem SVG inline (`components/Landscape.tsx`, mesma arte do
   `valley.svg`, `preserveAspectRatio slice` + overlay `.home-hero::after` fundindo em
   `--base`) e marca `components/Logo.tsx` — a arte canônica é `public/Ygara.svg`
@@ -245,7 +246,11 @@ dono da chave, invisíveis ao ygarapp) ou numa chave própria.
   home usam). CTAs:
   "Usar no navegador" (sign-in Google) e "Baixar o app" (`beforeinstallprompt` → prompt
   nativo; sem o evento — iOS Safari não dispara — abre `.install-tip` com passo a passo;
-  `appinstalled`/`display-mode: standalone` viram "App instalado"). Mesmo conteúdo
+  `appinstalled`/`display-mode: standalone` viram "App instalado"). Logado, o CTA
+  primário vira "Abrir na web" (nav /app) — a home nunca redireciona. Empilhados
+  (≤560px) os CTAs usam `flex: none` e `.primary` carrega `min-height`: `flex-basis:
+  0%` no eixo vertical ignora `height` e esmaga o botão ao conteúdo — só
+  `min-height` segura. Mesmo conteúdo
   pré-renderizado inline no index.html (espelhar alterações lá). Ícones:
   `icon.svg` + `icon-maskable.svg` no manifest (favicon `/icon.svg`) e PNGs
   192/512/maskable regerados pela mesma marca via `tools/gen_icons.py`

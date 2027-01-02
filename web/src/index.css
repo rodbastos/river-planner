@@ -34,7 +34,7 @@ button[aria-pressed=true] { background: #52e2c019; color: var(--river); }
 .lucide { flex: none; width: 18px; height: 18px; stroke-width: 1.8; }
 .icon, .btn, select { min-height: 36px; min-width: 36px; color: var(--muted); }
 .btn, select { padding: 0 13px; font-size: 13px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-.primary { background: var(--river); color: #092b2b; height: 42px; padding: 0 20px; font-weight: 800; }
+.primary { background: var(--river); color: #092b2b; height: 42px; min-height: 42px; padding: 0 20px; font-weight: 800; }
 .primary:enabled:hover { background: #84f2d7; color: var(--base); }
 .app, aside, .chart { display: flex; flex-direction: column; height: 100%; }
 .app { height: 100dvh; overflow: hidden; }
@@ -46,6 +46,7 @@ header > .btn[aria-expanded=true] { color: var(--river); }
 .wordmark { display: inline-flex; align-items: center; }
 .wordmark svg { height: 1.1em; aspect-ratio: 490 / 520; color: var(--river); }
 .wordmark b { font-weight: 800; margin-left: -0.18em; letter-spacing: 0.02em; }
+.wordmark b strong { color: var(--river); }
 .brand strong, h2 svg, .coords svg { color: var(--river); }
 .name { border-bottom: 1px solid var(--line); cursor: text; margin: 12px 0 16px; }
 .name:focus-within { border-color: var(--river); }
@@ -336,8 +337,13 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
   background: linear-gradient(#0e1c2700 42%, var(--base));
 }
 .home-card { position: relative; max-width: 560px; width: 100%; margin-top: -64px; padding: 0 24px; }
-.home-card .brand { margin: 0 0 20px; padding: 0; font-size: 30px; }
-.home-card .brand svg { color: var(--river); filter: drop-shadow(0 8px 20px #0009); }
+.home-card .brand { margin: 0 0 4px; padding: 0; font-size: clamp(40px, 11vw, 56px); }
+.home-card .brand svg {
+  color: var(--river);
+  filter: drop-shadow(0 8px 20px #0009) drop-shadow(0 0 26px #52e2c02e);
+}
+.home-tag { margin: 0 0 22px; font-size: 12.5px; letter-spacing: .04em; color: var(--muted); }
+.home-tag i { color: var(--river); font-weight: 700; }
 .home-card h1 { font-size: 24px; font-weight: 800; letter-spacing: -.4px; margin-bottom: 14px; }
 .home-card p { font-size: 14px; }
 .home-feats { margin: 14px 0 18px; padding-left: 20px; list-style: disc; font-size: 13px; color: var(--muted); line-height: 1.9; }
@@ -354,6 +360,7 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
   .home-hero { height: clamp(170px, 30dvh, 260px); }
   .home-card { margin-top: -48px; }
   .home-actions { flex-direction: column; }
+  .home-actions > * { flex: none; }
 }
 
 /* GPS no mapa */

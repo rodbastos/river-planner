@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 560" role="img" aria-labelledby="t">
-  <title id="t">Ygara</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2100 560" role="img" aria-labelledby="t">
+  <title id="t">Ygar.app</title>
   <g transform="translate(-140 -140)" fill="#52E2C0">
     <path d="
       M150 153.6 H272
@@ -22,5 +22,5 @@
       C170 251 150 203 150 153.6 Z"/>
   </g>
   <text x="360" y="470" font-family="Manrope, 'Manrope Variable', system-ui, sans-serif"
-    font-weight="800" font-size="430" letter-spacing="10" fill="#F2F7FA">gara</text>
+    font-weight="800" font-size="430" letter-spacing="10" fill="#F2F7FA">gar<tspan fill="#52E2C0">.</tspan>app</text>
 </svg>

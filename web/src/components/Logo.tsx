@@ -22,7 +22,7 @@ const Y_PATH = `
   C170 251 150 203 150 153.6 Z`;
 
 /**
- * Marca do Ygara (public/Ygara.svg): dois rios que se encontram formando
+ * Marca do Ygar.app (public/Ygara.svg): dois rios que se encontram formando
  * um Y sobre um quadrado arredondado escuro. O rio usa `currentColor` —
  * herda `--river` via `.brand > svg { color }`; o fundo da marca é um
  * gradiente entre --surface e --base.
@@ -44,15 +44,16 @@ export default function Logo(props: SVGProps<SVGSVGElement>) {
 
 /**
  * Logotipo horizontal: o Y estilizado é a primeira letra do nome —
- * "Y(marca)gara". Usa `em` no SVG para escalar com o font-size do .brand.
+ * "Y(marca)gar.app", com o ponto na cor do rio. Usa `em` no SVG para
+ * escalar com o font-size do .brand.
  */
 export function Wordmark() {
   return (
-    <span className="wordmark" role="img" aria-label="Ygara">
+    <span className="wordmark" role="img" aria-label="Ygar.app">
       <svg viewBox="140 140 490 520" fill="none" aria-hidden="true">
         <path fill="currentColor" d={Y_PATH} />
       </svg>
-      <b aria-hidden="true">gara</b>
+      <b aria-hidden="true">gar<strong>.</strong>app</b>
     </span>
   );
 }

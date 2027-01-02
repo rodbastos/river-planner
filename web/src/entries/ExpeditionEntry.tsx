@@ -19,7 +19,7 @@ export default function ExpeditionEntry() {
   const name = useStore(s => s.expedition?.name);
 
   useEffect(() => {
-    document.title = name ? `${name} · Ygara` : 'Ygara';
+    document.title = name ? `${name} · Ygar.app` : 'Ygar.app';
   }, [name]);
 
   useEffect(() => {
