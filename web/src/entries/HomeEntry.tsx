@@ -96,11 +96,14 @@ export default function HomeEntry() {
       {loading ? <p role="status">Verificando sessão…</p> : <>
         <div className="home-actions">
           <button className="primary" disabled={busy} onClick={() => approved ? nav('/app') : void signIn()}>
-            {approved ? <><Map />Abrir na web</> : <><Globe />Usar no navegador</>}
+            {approved
+              ? <><Map />{standalone ? 'Continuar' : 'Abrir na web'}</>
+              : <><Globe />{standalone ? 'Entrar com Google' : 'Usar no navegador'}</>}
           </button>
-          <button className="btn" disabled={installed} onClick={() => void install()}>
-            {installed ? <><Check />App instalado</> : <><Download />Baixar o app</>}
-          </button>
+          {!standalone &&
+            <button className="btn" disabled={installed} onClick={() => void install()}>
+              {installed ? <><Check />App instalado</> : <><Download />Baixar o app</>}
+            </button>}
         </div>
         {installTip && !installed && <p className="install-tip">
           {isIOS
@@ -111,7 +114,9 @@ export default function HomeEntry() {
           <p role="alert">Sua conta Google precisa de um e-mail verificado para usar o Ygar.app.</p>}
       </>}
       <p className="muted">
-        {!approved && 'No navegador, a entrada é com sua conta Google. '}
+        {!approved && (standalone
+          ? 'A entrada é com sua conta Google. '
+          : 'No navegador, a entrada é com sua conta Google. ')}
         Recebeu o link de uma expedição? Abra direto — dá para ver o mapa e
         os pontos sem entrar.
       </p>
