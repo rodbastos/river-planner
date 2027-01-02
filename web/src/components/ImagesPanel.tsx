@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { ChevronDown, ExternalLink, ImagePlus, LocateFixed, MapPinPlus, RefreshCw, Trash2, X } from 'lucide-react';
-import { useStore, GMAPS_SEARCH_LIMIT, GMAPS_MEDIA_LIMIT } from '../store';
+import { useStore } from '../store';
 import { auth } from '../lib/firebase';
-import { gmapsEnabled } from '../lib/gmaps';
 import { flickrEnabled } from '../lib/flickr';
 import { thumbAt } from '../lib/commons';
 import { WAYPOINT_DEFAULT_COLOR, type GeoPhoto } from '../types';
@@ -43,7 +42,6 @@ export default function ImagesPanel() {
   const radius = useStore(s => s.imageRadius);
   const filter = useStore(s => s.imageWaypointId);
   const source = useStore(s => s.imageSource);
-  const usage = useStore(s => s.gmapsUsage);
   const importing = useStore(s => s.photoImport);
   const uid = useUid();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -69,7 +67,6 @@ export default function ImagesPanel() {
         <option value="commons">Wikimedia Commons</option>
         <option value="inat">iNaturalist</option>
         {flickrEnabled && <option value="flickr">Flickr</option>}
-        {gmapsEnabled && <option value="places">Google Maps</option>}
         <option value="user">Usuários</option>
       </select>
       <select aria-label="Raio de busca" value={radius}
@@ -90,9 +87,8 @@ export default function ImagesPanel() {
           : 'Entre com o Google para enviar fotos'}
         onClick={() => fileRef.current?.click()}><ImagePlus /></button>
       <span>{importing ?? (loading ? 'Buscando fotos…'
-        : error ?? (images ? `${visible.length} ${visible.length === 1 ? 'foto' : 'fotos'} · Commons ${photos.filter(p => p.source === 'commons').length} · iNat ${photos.filter(p => p.source === 'inat').length} · Flickr ${photos.filter(p => p.source === 'flickr').length} · Google ${photos.filter(p => p.source === 'places').length} · Usuários ${photos.filter(p => p.source === 'user').length}` : ''))
-        }{gmapsEnabled && usage != null &&
-          ` · Google ${usage.search >= GMAPS_SEARCH_LIMIT || usage.media >= GMAPS_MEDIA_LIMIT ? 'pausado ' : ''}${usage.search}/${GMAPS_SEARCH_LIMIT} buscas · ${usage.media}/${GMAPS_MEDIA_LIMIT} fotos`}</span>
+        : error ?? (images ? `${visible.length} ${visible.length === 1 ? 'foto' : 'fotos'} · Commons ${photos.filter(p => p.source === 'commons').length} · iNat ${photos.filter(p => p.source === 'inat').length} · Flickr ${photos.filter(p => p.source === 'flickr').length} · Usuários ${photos.filter(p => p.source === 'user').length}` : ''))
+        }</span>
       <button className="icon ml-auto" title="Recolher"
         onClick={() => st().setChartOpen(false)}><ChevronDown /></button>
     </div>
@@ -166,8 +162,7 @@ export function PhotoLightbox() {
             <a className="btn" href={sel.page} target="_blank" rel="noopener noreferrer">
               <ExternalLink />{sel.source === 'commons' ? 'Wikimedia Commons'
                 : sel.source === 'inat' ? 'iNaturalist'
-                : sel.source === 'flickr' ? 'Flickr'
-                : sel.source === 'user' ? 'Abrir foto' : 'Google Maps'}</a>
+                : sel.source === 'flickr' ? 'Flickr' : 'Abrir foto'}</a>
             {sel.source === 'user' && sel.ownerId === uid &&
               <button className="icon" title="Apagar minha foto"
                 onClick={() => { void st().deletePhoto(sel); setSel(null); }}><Trash2 /></button>}

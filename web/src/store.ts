@@ -10,7 +10,6 @@ import { getProvider, listProviders } from './lib/basemaps';
 import { parseTrackFile } from './lib/geoparse';
 import { refineNewRoute } from './lib/refine';
 import { searchCommonsImages } from './lib/commons';
-import { searchPlacesPhotos, gmapsEnabled } from './lib/gmaps';
 import { searchInatPhotos } from './lib/inat';
 import { searchFlickrPhotos, flickrEnabled } from './lib/flickr';
 import { deleteUserPhoto, importUserPhotos, searchUserPhotos, uploadUserPhotoAt } from './lib/userphotos';
@@ -28,12 +27,6 @@ const LAST_UID_KEY = 'river-planner:last-uid:v1';
 const HIDDEN_KEY = 'river-planner:hidden-images:v1';
 const HIDDEN_BRIDGES_KEY = 'river-planner:hidden-bridges:v1';
 export const SLOPE_WINDOWS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
-// Limites com margem sob os free tiers por SKU (5.000 e 1.000/mês) — o
-// Monitoring atrasa ~1-4 min, então pausar antes evita estourar pra área paga.
-export const GMAPS_SEARCH_LIMIT = 4800;
-export const GMAPS_MEDIA_LIMIT = 950;
-// Places busca num raio fixo e pequeno — o seletor do painel vale só pro Commons.
-const GMAPS_RADIUS_M = 250;
 
 function loadHiddenSet(key: string) {
   try {
@@ -232,8 +225,6 @@ interface AppState extends ReturnType<typeof loadLayers> {
   photoImport: string | null;
   /** Foto aberta no lightbox (clique no grid do painel ou no popup do marcador). */
   photoView: GeoPhoto | null;
-  /** Chamadas Google no mês (Firestore api_usage/gmaps); null = não carregado. */
-  gmapsUsage: { search: number; media: number } | null;
   sidebarOpen: boolean;
   picking: 'putIn' | 'takeOut' | 'waypoint' | null;
   mapTarget: { point: LonLat; seq: number } | null;
@@ -273,7 +264,6 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setImageRadius: (m: number) => void;
   setImageWaypoint: (id: string | null) => void;
   setImageSource: (s: GeoPhoto['source'] | null) => void;
-  loadGmapsUsage: () => Promise<void>;
   setSidebarOpen: (v: boolean) => void;
   setRoute: (r: RouteData | null) => void;
   setPutIn: (v: LonLat | null) => void;
@@ -310,13 +300,6 @@ const commonsCache = new Map<string, GeoPhoto[]>();
 const inatCache = new Map<string, GeoPhoto[]>();
 const flickrCache = new Map<string, GeoPhoto[]>();
 const userPhotosCache = new Map<string, GeoPhoto[]>();
-// Google separado: chave sem raio (GMAPS_RADIUS_M é fixo) — trocar o raio do
-// seletor refaz só a busca do Commons, não gasta a cota do Places.
-// Guarda a Promise in-flight: fetchImages concorrente compartilha a mesma
-// chamada em vez de disparar um segundo searchNearby.
-const gmapsCache = new Map<string, Promise<GeoPhoto[]>>();
-// ~11 m de precisão: re-snap/reimport do mesmo ponto reusa o cache.
-const gmapsKey = (p: LonLat) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`;
 let imagesReq = 0;
 let profileReq = 0;
 let request = 0;
@@ -359,7 +342,6 @@ export const useStore = create<AppState>((set, get) => ({
   photoView: null,
   hiddenImages: loadHiddenSet(HIDDEN_KEY),
   hiddenBridges: loadHiddenSet(HIDDEN_BRIDGES_KEY),
-  gmapsUsage: null,
   ...bootLayers,
   chartMode: 'elevation',
   chartOpen: true,
@@ -377,9 +359,8 @@ export const useStore = create<AppState>((set, get) => ({
     if (v === 'telemetry' && !get().telemetryStations && !get().telemetryLoading) {
       void get().fetchStations();
     }
-    if (v === 'images') {
-      void get().loadGmapsUsage();
-      if (!get().images && !get().imagesLoading) void get().fetchImages();
+    if (v === 'images' && !get().images && !get().imagesLoading) {
+      void get().fetchImages();
     }
   },
   setChartOpen: (v) => set((s) => ({
@@ -549,15 +530,6 @@ export const useStore = create<AppState>((set, get) => ({
   setImageWaypoint: (id) => set({ imageWaypointId: id }),
   setImageSource: (v) => set({ imageSource: v }),
   setPhotoView: (p) => set({ photoView: p }),
-  loadGmapsUsage: async () => {
-    if (!fns) return;
-    try {
-      const call = httpsCallable<unknown, { search?: number; media?: number }>(
-        fns, 'gmaps_usage');
-      const { data } = await call({});
-      set({ gmapsUsage: { search: data.search ?? 0, media: data.media ?? 0 } });
-    } catch { /* Function/Monitoring indisponível — não bloqueia. */ }
-  },
   fetchImages: async (force = false) => {
     const { waypoints, putIn, takeOut, imageRadius } = get();
     // Put-in e take-out entram como centros de busca com ids sintéticos.
@@ -572,13 +544,7 @@ export const useStore = create<AppState>((set, get) => ({
     }
     const id = ++imagesReq;
     set({ imagesLoading: true, imagesError: null });
-    if (gmapsEnabled && get().gmapsUsage == null) await get().loadGmapsUsage();
-    if (id !== imagesReq) return;
-    const u = get().gmapsUsage;
-    const gBlocked = gmapsEnabled && u != null &&
-      (u.search >= GMAPS_SEARCH_LIMIT || u.media >= GMAPS_MEDIA_LIMIT);
-    const gOk = gmapsEnabled && !gBlocked;
-    let failed = 0, gDenied = false, inatFailed = false, fDenied = false,
+    let failed = 0, inatFailed = false, fDenied = false,
       flickrFailed = false, userFailed = false;
     const lists = await Promise.all(centers.map(async (c) => {
       const key = `${c.point[0]},${c.point[1]}|${imageRadius}`;
@@ -608,27 +574,12 @@ export const useStore = create<AppState>((set, get) => ({
             .then(r => { userPhotosCache.set(key, r); return r; })
             .catch(() => { userFailed = true; return [] as GeoPhoto[]; });
       try {
-        const gkey = gmapsKey(c.point);
-        // Places ignora o force: o resultado da mesma coordenada é estável e cada
-        // searchNearby é tarifado — o botão refresh refaz só as fontes gratuitas.
-        let gReq = gOk ? gmapsCache.get(gkey) : undefined;
-        if (gOk && !gReq) {
-          gReq = searchPlacesPhotos(c.point, GMAPS_RADIUS_M);
-          gmapsCache.set(gkey, gReq);
-        }
-        // Falha sai do cache — a próxima busca retenta em vez de reter o erro.
-        const gPhotos = gReq && await gReq.catch(e => {
-          gDenied ||= /inválid/.test((e as Error).message);
-          if (gmapsCache.get(gkey) === gReq) gmapsCache.delete(gkey);
-          return [] as GeoPhoto[];
-        });
         let commons = !force && commonsCache.get(key);
         if (!commons) {
           commons = await searchCommonsImages(c.point, imageRadius);
           commonsCache.set(key, commons);
         }
-        return [...(gPhotos ?? []), ...commons,
-          ...await inatP, ...await flickrP, ...await userP];
+        return [...commons, ...await inatP, ...await flickrP, ...await userP];
       } catch { failed++; return [...await inatP, ...await flickrP, ...await userP]; }
     }));
     if (id !== imagesReq) return;
@@ -651,8 +602,6 @@ export const useStore = create<AppState>((set, get) => ({
         failed === centers.length
           ? 'Não foi possível consultar o Wikimedia Commons.'
           : failed ? `Sem resposta para ${failed} ${failed === 1 ? 'ponto' : 'pontos'}.` : null,
-        gDenied ? 'Google Places: verifique a chave (API ativada e billing).' : null,
-        gBlocked ? 'Google Places pausado: limite mensal gratuito atingido.' : null,
         inatFailed ? 'iNaturalist sem resposta.' : null,
         fDenied ? 'Flickr: verifique VITE_FLICKR_API_KEY.' : null,
         flickrFailed ? 'Flickr sem resposta.' : null,
@@ -674,7 +623,7 @@ export const useStore = create<AppState>((set, get) => ({
       set({ photoImport: `${added} ${added === 1 ? 'foto adicionada' : 'fotos adicionadas'}` +
         (skipped ? ` · ${skipped} ${skipped === 1 ? 'ignorada' : 'ignoradas'} (sem GPS ou formato)` : '') });
       // Só as fotos de usuários mudaram — refetch sem force reusa os caches das
-      // outras fontes (em especial o Places, que é tarifado).
+      // outras fontes.
       if (added && get().images) void get().fetchImages();
     } catch (e) {
       set({ photoImport: `Falha no envio: ${(e as Error).message}` });

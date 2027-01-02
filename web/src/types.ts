@@ -68,11 +68,11 @@ export const MARKER_COLORS = ['#f59e0b', '#f87171', '#f472b6', '#a78bfa', '#38bd
 
 export type ChartMode = 'elevation' | 'slope' | 'telemetry' | 'images';
 
-/** Foto georreferenciada (Commons, Google Places, iNaturalist, Flickr ou enviada por usuário) próxima a um ponto. */
+/** Foto georreferenciada (Commons, iNaturalist, Flickr ou enviada por usuário) próxima a um ponto. */
 export interface GeoPhoto {
-  /** 'commons:<pageid>', 'g:<photo-name>', 'inat:<obsid>', 'flickr:<photoid>' ou 'user:<docid>'. */
+  /** 'commons:<pageid>', 'inat:<obsid>', 'flickr:<photoid>' ou 'user:<docid>'. */
   id: string;
-  source: 'commons' | 'places' | 'inat' | 'flickr' | 'user';
+  source: 'commons' | 'inat' | 'flickr' | 'user';
   /** Dono do upload (só source 'user') — permite apagar. */
   ownerId?: string;
   /** Base dos arquivos no Storage (só source 'user'). */
@@ -83,7 +83,7 @@ export interface GeoPhoto {
   thumb: string;
   /** Imagem em resolução maior. */
   url: string;
-  /** Página da foto (Commons ou Google Maps). */
+  /** Página da foto na fonte (Commons, iNaturalist, Flickr). */
   page: string;
   /** Coordenada registrada no arquivo. */
   point: LonLat;

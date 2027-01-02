@@ -51,7 +51,7 @@ binários não são versionados), roda `npm ci` + `node --test routing.test.mjs`
 e `firebase deploy --only hosting,functions,firestore` (o predeploy `check-build.mjs` valida
 os tiles no `web/dist`). O job usa o GitHub Environment `production`/`stage` conforme o branch
 — os secrets `VITE_FIREBASE_*` e `FIREBASE_SERVICE_ACCOUNT` de cada projeto vivem lá; os demais
-`VITE_*` (ArcGIS, Google Maps, Flickr etc.) seguem em repo secrets/vars compartilhados. O build
+`VITE_*` (ArcGIS, Flickr etc.) seguem em repo secrets/vars compartilhados. O build
 aborta se `VITE_FIREBASE_PROJECT_ID` != `FIREBASE_PROJECT` (proteção contra secret faltante no
 environment cair no fallback do repo). **O target `storage` fica fora do CI**: a SA
 `github-actions@…` não tem `firebasestorage.defaultBucket.get` — `storage.rules` muda
@@ -77,10 +77,7 @@ Checklist de setup do projeto novo (feito p/ `ygarapp`, serve de receita): criar
 SA `github-actions` com roles cloudbuild.builds.editor, cloudfunctions.admin,
 datastore.indexAdmin, firebasehosting.admin, firebaserules.admin, iam.serviceAccountUser,
 GitHub Environments + secrets, e no console: ativar Google sign-in (Authentication) e o
-Firestore/Storage. Pendente em `ygarapp`: ativar `monitoring.googleapis.com` + dar
-`roles/monitoring.viewer` à SA das functions (senão `gmaps_usage` devolve zeros — o Places
-fica ativo em fail-open) e decidir se o Places fica na chave atual (métricas no projeto
-dono da chave, invisíveis ao ygarapp) ou numa chave própria.
+Firestore/Storage.
 
 ## Decisões de arquitetura
 
@@ -132,7 +129,7 @@ dono da chave, invisíveis ao ygarapp) ou numa chave própria.
   "Nomes · OSM" chama `nearbyNamed` a 100 m e mostra chips clicáveis que preenchem o `note`
   (auto-preenche com o mais próximo se vazio). Popups de marcador (inclusive pontes) são
   padronizados com o link "Buscar no Google Maps" (`/maps/search/?api=1&query=lat,lng` —
-  site público, sem API/custo; o usuário digita o termo lá). Zero custo — não usa a cota do Places.
+  site público, sem API/custo; o usuário digita o termo lá).
 - **Telemetria ANA**: modo `telemetry` do painel inferior (botão no canto superior direito da
   TopBar e do `chart-tools`), ocupa o lugar do módulo de declividade. Callables
   `telemetry_stations` (coords da rota → estações telemétricas ordenadas por distância; o
@@ -166,26 +163,18 @@ dono da chave, invisíveis ao ygarapp) ou numa chave própria.
   `api.flickr.com/services/rest`, `format=json&nojsoncallback=1`, `has_geo`, raio em km máx. 32 —
   mesmo valor do seletor, `sort=interestingness-desc`, `extras` trazem `url_m/z/l`, geo, data,
   autor e `license` numérica mapeada no código; exige `VITE_FLICKR_API_KEY` — sem ela a fonte
-  some do seletor, como o Places; erros da API vêm em HTTP 200 com `"stat":"fail"`, code 100/96/97
+  some do seletor; erros da API vêm em HTTP 200 com `"stat":"fail"`, code 100/96/97
   = chave inválida),
   `lib/inat.ts/searchInatPhotos` busca observações com foto na API v1 do iNaturalist
   (`/observations?photos=true&geo=true`, raio em km — mesmo valor do seletor, `order_by=votes`,
   `per_page` 200, `locale=pt-BR` para nome comum do táxon; thumb/full trocam `/square.` por
-  `/medium.` 500 px e `/large.` 1024 px na URL da foto; API pública sem chave)
-  e `lib/gmaps.ts/searchPlacesPhotos` busca fotos de lugares no Places API (New):
-  `places:searchNearby` (POST com `X-Goog-FieldMask`, raio fixo de 250 m,
-  `rankPreference DISTANCE`) + 1 foto por lugar (máx. 3 por ponto)
-  servidas por `/{photo}/media?maxWidthPx=` direto no `<img>` (o endpoint redireciona à
-  imagem; cada load é um media call tarifado). Exige `VITE_GOOGLE_MAPS_API_KEY` com Places (New)
-  ativada e billing — sem a chave só Commons e iNaturalist aparecem. Itens são `GeoPhoto` (`source`/`id`
-  string: `commons:<pageid>`, `g:<photo-name>`, `inat:<obsid>` ou `flickr:<photoid>`). Centros de busca: put-in (`wpid 'putin'`),
+  `/medium.` 500 px e `/large.` 1024 px na URL da foto; API pública sem chave).
+  Itens são `GeoPhoto` (`source`/`id`
+  string: `commons:<pageid>`, `inat:<obsid>` ou `flickr:<photoid>`). Centros de busca: put-in (`wpid 'putin'`),
   marcadores e take-out (`'takeout'`). Resultados ficam em
   `images` na store (lista plana, dedupe por `pageId`; cada foto ganha `wpid`/`dist` do ponto mais
-  próximo; caches separados em memória: Commons, iNaturalist e Flickr por coordenada+raio do seletor e
-  Google só por coordenada arredondada a 4 casas (~11 m) guardando a Promise in-flight — trocar o raio
-  não gasta a cota do Places, re-snap/reimport do mesmo ponto reusa o cache, fetches concorrentes
-  compartilham a mesma chamada, falha sai do cache para retentar e nem o refresh (`force`) refaz
-  busca na mesma coordenada); ponto/raio alterado com o painel aberto refaz a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
+  próximo; caches separados em memória: Commons, iNaturalist, Flickr e fotos de usuários por
+  coordenada+raio do seletor); ponto/raio alterado com o painel aberto refaz a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
   única ordenada por ponto+distância, com badge colorido do ponto em cada card, filtro por
   ponto, fonte (`imageSource` na store — também filtra os pontos do source `photos` no mapa)
   e raio (500 m–10 km), lightbox com "Ver no mapa"/link pro Commons e botão que cria um
@@ -196,16 +185,7 @@ dono da chave, invisíveis ao ygarapp) ou numa chave própria.
   marcador (dedupe). O lightbox é global (`photoView` na store, `PhotoLightbox` montado no App):
   abre pelo grid do painel ou pelo clique no thumbnail do popup do marcador; sem o painel aberto
   o popup consulta `user_photos` num raio de 100 m. Fechar o
-  painel sai do modo, como na telemetria. **Uso real da Places API**: callable
-  `gmaps_usage` (`functions/gusage.py`) lê o Cloud Monitoring
-  (`serviceruntime.googleapis.com/api/request_count`, `service=places.googleapis.com`
-  agrupado por `method`) — exige a API `monitoring.googleapis.com` ativa e
-  `roles/monitoring.viewer` na SA das functions. Free tiers por SKU hardcoded em
-  `store.ts`: `GMAPS_SEARCH_LIMIT = 4800` e `GMAPS_MEDIA_LIMIT = 950` — margem sob
-  os free tiers reais (5.000 Nearby Search Pro / 1.000 Place Photos), porque o
-  Monitoring atrasa ~1-4 min — ao atingir qualquer um, `fetchImages` pausa o Places
-  (só Commons) e a toolbar mostra os dois contadores com "pausado". Se a function
-  falhar, o uso fica `null` e o Places segue ativo (fail-open).
+  painel sai do modo, como na telemetria.
   **Fotos de usuários** (source `user`, id `user:<docid>`, públicas para todos os
   autenticados): botão de upload na toolbar aceita `.zip` e/ou JPEGs soltos →
   `lib/userphotos.ts/importUserPhotos` descompacta com `fflate`, lê o GPS do EXIF
