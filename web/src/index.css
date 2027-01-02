@@ -248,8 +248,9 @@ dl > div:first-child dd { color: var(--river); }
 .coords svg { width: 14px; }
 .imagery-date {
   position: absolute; bottom: 0; left: 0; padding: 4px 9px; border-radius: 0 6px 0 0;
-  background: #0e1c27dd; color: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums;
+  background: var(--base); color: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums;
 }
+.map:has(.maplibregl-compact-show) .imagery-date { display: none; }
 .map .maplibregl-ctrl-scale { margin: 0 0 42px 18px; background: #0e1c2777; border-color: white; color: white; text-align: center; }
 .map .maplibregl-ctrl-attrib.maplibregl-compact { background: #0e1c27dd; color: var(--ink); font-size: 10px; margin: 0; border-radius: 6px 0 0; }
 .map .maplibregl-ctrl-attrib-button { filter: invert(1); }
@@ -340,7 +341,7 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
   @keyframes reveal { from { opacity: .3; transform: translateY(6px); } }
 }
 @media (max-width: 1050px) {
-  header .btn span, .account span, .chart-tools span { display: none; }
+  header .btn span, .account span, .chart-tools > span { display: none; }
   header .btn { padding: 0; }
   .account { margin: 0; padding: 4px; }
 }
@@ -358,6 +359,11 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
   .map .maplibregl-ctrl-scale { margin: 0 0 46px 10px; }
   .chart-tools { gap: 2px; padding: 6px 4px; }
   .chart-tools .btn, select { padding: 0 6px; font-size: 12px; }
+  .img-tools .fsel { flex: 1 1 0; min-width: 0; }
+  .img-tools .fsel > button { width: 100%; max-width: none; padding: 0 8px; font-size: 12px; }
+  .img-tools .ml-auto { margin-left: 0; }
+  .img-tools .fsel-panel { min-width: 200px; max-width: calc(100vw - 16px); }
+  .img-tools .fsel:nth-of-type(2) .fsel-panel { left: auto; right: 0; }
   .chart { height: min(40dvh, 260px); }
 }
 @media (max-width: 560px) {
@@ -408,11 +414,17 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
 }
 
 /* GPS no mapa */
-.gps, .gps-recenter { position: absolute; z-index: 2; }
-.gps { top: 204px; right: 18px; width: 42px; padding: 0; }
-.gps.active { color: var(--river); border-color: var(--river); }
+.gps { position: absolute; top: 204px; right: 18px; z-index: 2; width: 42px; padding: 0; }
+.gps.follow { color: var(--river); border-color: var(--river); }
+.gps.show { color: var(--sun); border-color: #f0ab2d66; }
 .gps.stale { color: var(--muted); }
-.gps-recenter { top: 252px; right: 18px; height: 36px; font-size: 12px; }
+.gps-panel {
+  position: absolute; top: 252px; right: 18px; z-index: 3; min-width: 196px;
+  height: auto; padding: 4px 0; flex-direction: column; align-items: stretch; gap: 0;
+}
+.gps-panel button { min-height: 40px; padding: 0 12px; justify-content: flex-start; border-radius: 0; font-size: 13px; }
+.gps-panel button.on { color: var(--river); }
+.gps-panel button + button { border-top: 1px solid var(--line); }
 .offline-mark { position: absolute; left: 18px; bottom: 82px; z-index: 2; }
 .offline-dot {
   width: 34px; height: 34px; padding: 0; color: var(--sun);

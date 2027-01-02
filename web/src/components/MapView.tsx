@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { Crosshair, Expand, Layers, Locate, LocateFixed, LocateOff, MapPin, WifiOff, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
+import { Crosshair, Expand, Layers, Locate, LocateFixed, LocateOff, MapPin, Navigation, WifiOff, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
 import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
@@ -245,7 +245,10 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const [gps, setGps] = useState<'off' | 'on' | 'denied' | 'unavailable'>('off');
   const [gpsStale, setGpsStale] = useState(false);
   const [gpsFollow, setGpsFollow] = useState(true);
+  const [gpsMenu, setGpsMenu] = useState(false);
   const following = useRef(true);
+  // moveend disparado por um recentrar do "seguir" não vira visão persistida.
+  const followEase = useRef(false);
   const watch = useRef<number | null>(null);
   const staleTimer = useRef<number | null>(null);
   const gpsPos = useRef<LonLat | null>(null);
@@ -253,6 +256,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   // GPS: watchPosition com botão de ligar/desligar. Posição e precisão vão
   // para o source 'gps'; arrastar o mapa sai do modo acompanhar sem desligar.
   // Nada é gravado ou enviado — a posição só existe na tela.
+  const releaseFollow = () => { following.current = false; setGpsFollow(false); };
+
   function stopGps() {
     const map = mapRef.current;
     if (watch.current != null) navigator.geolocation.clearWatch(watch.current);
@@ -260,22 +265,39 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     if (staleTimer.current != null) window.clearInterval(staleTimer.current);
     staleTimer.current = null;
     gpsPos.current = null;
+    following.current = false;
+    followEase.current = false;
     (map?.getSource('gps') as maplibregl.GeoJSONSource | undefined)?.setData(EMPTY);
     setGps('off');
     setGpsStale(false);
+    setGpsFollow(false);
+    setGpsMenu(false);
   }
 
-  function toggleGps() {
+  // follow=true: a câmera acompanha a posição; false: só mostra o ponto.
+  // Com o GPS já ligado, troca o modo sem reiniciar o watch.
+  function startGps(follow: boolean) {
     const map = mapRef.current;
     if (!map) return;
-    if (watch.current != null) { stopGps(); return; }
+    if (watch.current != null) {
+      if (follow) {
+        following.current = true;
+        setGpsFollow(true);
+        if (gpsPos.current) {
+          followEase.current = true;
+          map.easeTo({ center: gpsPos.current, zoom: Math.max(map.getZoom(), 14.5) });
+        }
+      } else releaseFollow();
+      return;
+    }
     if (!('geolocation' in navigator) || !window.isSecureContext) {
       setGps('unavailable');
       return;
     }
     let lastFix = 0;
-    following.current = true;
-    setGpsFollow(true);
+    let firstFix = true;
+    following.current = follow;
+    setGpsFollow(follow);
     const paint = (stale: boolean) => {
       const p = gpsPos.current;
       const src = map.getSource('gps') as maplibregl.GeoJSONSource | undefined;
@@ -293,8 +315,23 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       setGps('on');
       setGpsStale(false);
       if (following.current) {
-        map.easeTo({ center: gpsPos.current, zoom: Math.max(map.getZoom(), 14.5) });
+        if (firstFix) {
+          followEase.current = true;
+          map.easeTo({ center: gpsPos.current, zoom: Math.max(map.getZoom(), 14.5) });
+        } else {
+          // Só recentra quando a posição se afasta do centro — parado, o jitter
+          // do GPS não fica "respirando" na câmera nem disparando recargas.
+          // O zoom nunca entra no easeTo: o do usuário é preservado.
+          const el = map.getContainer();
+          const p = map.project(gpsPos.current);
+          if (Math.abs(p.x - el.clientWidth / 2) > el.clientWidth * 0.15 ||
+              Math.abs(p.y - el.clientHeight / 2) > el.clientHeight * 0.15) {
+            followEase.current = true;
+            map.easeTo({ center: gpsPos.current });
+          }
+        }
       }
+      firstFix = false;
     }, err => {
       setGps(err.code === err.PERMISSION_DENIED ? 'denied' : 'unavailable');
     }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
@@ -311,7 +348,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const off = () => { following.current = false; setGpsFollow(false); };
+    const off = () => releaseFollow();
     map.on('dragstart', off);
     return () => { map.off('dragstart', off); };
   }, []);
@@ -432,13 +469,18 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     const sub = useStore.subscribe((s, prev) => {
       if (!map.getSource('route')) return;
       if (s.mapTarget && s.mapTarget !== prev.mapTarget) {
+        releaseFollow();
         map.easeTo({ center: s.mapTarget.point, zoom: Math.max(map.getZoom(), 14), duration: 550 });
       }
       if (s.choice !== prev.choice || s.route !== prev.route || s.putIn !== prev.putIn || s.takeOut !== prev.takeOut || s.selection !== prev.selection || s.waypoints !== prev.waypoints || s.markers !== prev.markers) {
         applyData();
         if (s.choice && s.choice !== prev.choice) {
+          releaseFollow();
           map.easeTo({ center: s.choice[s.focusPoint].point, zoom: 15 });
-        } else if (s.route !== prev.route || s.selection !== prev.selection || (s.waypoints === prev.waypoints && !prev.picking)) frame(map);
+        } else if (s.route !== prev.route || s.selection !== prev.selection || (s.waypoints === prev.waypoints && !prev.picking)) {
+          releaseFollow();
+          frame(map);
+        }
       } else if (s.hoverKm !== prev.hoverKm) {
         (map.getSource('hoverpt') as maplibregl.GeoJSONSource).setData(
           s.route && s.hoverKm != null ? tpoint(pointAtKm(s.route.line, s.hoverKm)) : EMPTY
@@ -472,6 +514,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     };
     map.on('click', e => {
       setLayers(false);
+      setGpsMenu(false);
       const st = useStore.getState();
       const target = st.picking;
       if (target && !st.readOnly) {
@@ -531,10 +574,13 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     };
     readout(map.getCenter());
     map.on('move', () => readout(map.getCenter().wrap()));
-    map.on('moveend', () => saveView({
-      center: map.getCenter().wrap().toArray() as LonLat,
-      zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(),
-    }));
+    map.on('moveend', () => {
+      if (followEase.current) { followEase.current = false; return; }
+      saveView({
+        center: map.getCenter().wrap().toArray() as LonLat,
+        zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(),
+      });
+    });
     map.on('mouseout', () => {
       useStore.getState().setHoverKm(null);
       (map.getSource('hoverpt') as maplibregl.GeoJSONSource | undefined)?.setData(EMPTY);
@@ -601,6 +647,12 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       setCaptureDate(null);
       setDateUnknown(false);
     };
+    // No movestart só aborta a busca pendente — a última data fica na tela até
+    // a nova chegar; apagar antes fazia o texto piscar a cada recentrar do GPS.
+    const abort = () => {
+      window.clearTimeout(timer);
+      request?.abort();
+    };
     const refresh = () => {
       cancel();
       timer = window.setTimeout(async () => {
@@ -626,11 +678,11 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         if (!signal.aborted) setCaptureDate({ label: date.label, hydro });
       }, 350);
     };
-    map.on('movestart', cancel);
+    map.on('movestart', abort);
     map.on('moveend', refresh);
     refresh();
     return () => {
-      map.off('movestart', cancel);
+      map.off('movestart', abort);
       map.off('moveend', refresh);
       cancel();
     };
@@ -641,8 +693,10 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     if (!map) return;
     const source = () => map.getSource('hydro') as maplibregl.GeoJSONSource | undefined;
     let serial = 0;
+    let statusTimer: number | undefined;
     const refresh = async () => {
       const id = ++serial;
+      window.clearTimeout(statusTimer);
       const st = useStore.getState();
       // Pacote offline: a hidrografia do corredor baixada é a base do mapa —
       // sempre visível, sem chamada de rede.
@@ -661,7 +715,11 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         return;
       }
       const b = map.getBounds();
-      setLayerStatus('Carregando rios…');
+      // Só mostra "Carregando rios…" se a busca demorar — carregamento rápido
+      // fazia o texto piscar a cada moveend (seguir-GPS recentra sem parar).
+      statusTimer = window.setTimeout(() => {
+        if (id === serial) setLayerStatus('Carregando rios…');
+      }, 600);
       try {
         const { named, unnamed } = await hydro('view', {
           bounds: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom: map.getZoom(), labelsOnly: !rivers,
@@ -672,15 +730,22 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
           ...named.map(({ line, name, rank }) => lineString(line, { name: glyphSafe(name), rank })),
           ...unnamed.flatMap((lines, rank) => lines.length ? [multiLineString(lines, { rank })] : []),
         ] });
+        window.clearTimeout(statusTimer);
         setLayerStatus('');
       } catch {
+        window.clearTimeout(statusTimer);
         if (id === serial) setLayerStatus('Rede BHO6 indisponível');
       }
     };
     map.on('moveend', refresh);
     map.on('style.load', refresh);
     if (source()) void refresh();
-    return () => { serial++; map.off('moveend', refresh); map.off('style.load', refresh); };
+    return () => {
+      serial++;
+      window.clearTimeout(statusTimer);
+      map.off('moveend', refresh);
+      map.off('style.load', refresh);
+    };
   }, [rivers, showLabels]);
 
   // Pontes sobre a rota (OSM): detecção automática — travessias viram
@@ -724,6 +789,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     const cancel = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       setLayers(false);
+      setGpsMenu(false);
       useStore.setState({ picking: null });
     };
     window.addEventListener('keydown', cancel);
@@ -785,23 +851,32 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       {layerStatus && <p role="status">{layerStatus}</p>}
     </div>
     <button className="floating locate" title={route ? 'Enquadrar rota' : 'Centralizar mapa'}
-      onClick={() => mapRef.current && frame(mapRef.current)}><Expand /></button>
-    {!readOnly && <button className={`floating gps ${gps === 'on' ? 'active' : ''} ${gpsStale ? 'stale' : ''}`}
+      onClick={() => { releaseFollow(); if (mapRef.current) frame(mapRef.current); }}><Expand /></button>
+    {!readOnly && <button
+      className={`floating gps ${gps === 'on' ? (gpsFollow ? 'follow' : 'show') : ''} ${gpsStale ? 'stale' : ''}`}
       title={gps === 'on'
-        ? (gpsStale ? 'GPS ligado — leitura desatualizada' : 'Desligar GPS')
+        ? (gpsStale ? 'GPS ligado — leitura desatualizada'
+          : gpsFollow ? 'GPS ligado — seguindo sua posição'
+          : 'GPS ligado — só mostrando no mapa')
         : gps === 'denied' ? 'GPS: acesso negado nas permissões do navegador'
-        : 'Ligar GPS — mostra sua posição no mapa'}
-      aria-pressed={gps === 'on'} aria-label="GPS"
-      onClick={toggleGps}>
-      {gps === 'denied' ? <LocateOff /> : gps === 'on' ? <LocateFixed /> : <Locate />}
+        : 'GPS — mostra sua posição no mapa'}
+      aria-pressed={gps === 'on'} aria-expanded={gpsMenu} aria-label="GPS"
+      onClick={() => setGpsMenu(v => !v)}>
+      {gps === 'denied' ? <LocateOff /> : gps !== 'on' ? <Locate />
+        : gpsFollow ? <Navigation /> : <LocateFixed />}
     </button>}
-    {gps === 'on' && !gpsFollow && gpsPos.current && <button className="floating gps-recenter"
-      title="Recentrar na sua posição"
-      onClick={() => {
-        following.current = true;
-        setGpsFollow(true);
-        mapRef.current?.easeTo({ center: gpsPos.current!, zoom: Math.max(mapRef.current.getZoom(), 14.5) });
-      }}><LocateFixed />Voltar à posição</button>}
+    {gpsMenu && <div className="floating gps-panel">
+      <button className={gps === 'on' && gpsFollow ? 'on' : ''}
+        onClick={() => { setGpsMenu(false); startGps(true); }}>
+        <Navigation />Seguir posição
+      </button>
+      <button className={gps === 'on' && !gpsFollow ? 'on' : ''}
+        onClick={() => { setGpsMenu(false); startGps(false); }}>
+        <LocateFixed />Só mostrar no mapa
+      </button>
+      {gps === 'on' && <button onClick={() => { setGpsMenu(false); stopGps(); }}>
+        <LocateOff />Desligar GPS</button>}
+    </div>}
     {gps === 'denied' && <button className="toast" onClick={() => setGps('off')}>
       Localização negada — libere nas permissões do navegador.<X /></button>}
     {gps === 'unavailable' && <button className="toast" onClick={() => setGps('off')}>

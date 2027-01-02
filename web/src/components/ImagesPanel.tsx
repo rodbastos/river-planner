@@ -4,6 +4,7 @@ import { ChevronDown, ExternalLink, ImagePlus, LocateFixed, MapPinPlus, RefreshC
 import { activeImagePoints, IMAGE_RADII, useStore } from '../store';
 import { auth } from '../lib/firebase';
 import { flickrEnabled } from '../lib/flickr';
+import { useOnline } from '../lib/online';
 import { thumbAt } from '../lib/commons';
 import { WAYPOINT_DEFAULT_COLOR, type GeoPhoto } from '../types';
 
@@ -34,14 +35,12 @@ const fmtDate = (iso: string) => iso.length === 4 ? iso
 interface FilterOption { id: string; label: string; color?: string }
 
 /** Dropdown com seleção múltipla — sel null = tudo selecionado. */
-function FilterSelect({ label, empty, none, plural, options, sel, onToggle }: {
+function FilterSelect({ label, all, none, options, sel, onToggle }: {
   label: string;
-  /** Texto do botão quando nada filtra (seleção vazia). */
-  empty: string;
+  /** Texto quando a seleção cobre todos os itens (ou sel é null). */
+  all: string;
   /** Texto quando a seleção não cobre nenhum item da lista. */
   none: string;
-  /** Substantivo para "N {plural}" com mais de uma seleção. */
-  plural: string;
   options: FilterOption[];
   sel: Set<string> | null;
   onToggle: (id: string) => void;
@@ -57,10 +56,11 @@ function FilterSelect({ label, empty, none, plural, options, sel, onToggle }: {
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
   const n = sel ? options.filter(o => sel.has(o.id)).length : options.length;
-  const summary = !sel || n === options.length ? empty
+  const detail = !sel || n === options.length ? all
     : n === 0 ? none
     : n === 1 ? options.find(o => sel.has(o.id))!.label
-    : `${n} ${plural}`;
+    : `${n}`;
+  const summary = `${label}: ${detail}`;
   return <div className="fsel" ref={ref}>
     <button type="button" aria-label={label} aria-expanded={open}
       title={label} onClick={() => setOpen(!open)}>
@@ -90,6 +90,7 @@ export default function ImagesPanel() {
   const pointsSel = useStore(s => s.imagePoints);
   const sourcesSel = useStore(s => s.imageSources);
   const importing = useStore(s => s.photoImport);
+  const online = useOnline();
   const uid = useUid();
   const fileRef = useRef<HTMLInputElement>(null);
   const st = useStore.getState;
@@ -111,20 +112,20 @@ export default function ImagesPanel() {
     .filter(p => !sourceFilter || sourceFilter.has(p.source));
 
   return <>
-    <div className="chart-tools">
-      <FilterSelect label="Pontos" empty="Todos os pontos" none="Nenhum ponto"
-        plural="pontos" options={pointOptions} sel={pointFilter}
+    <div className="chart-tools img-tools">
+      <FilterSelect label="Pontos" all="todos" none="nenhum"
+        options={pointOptions} sel={pointFilter}
         onToggle={id => st().toggleImagePoint(id)} />
-      <FilterSelect label="Fontes" empty="Todas as fontes" none="Nenhuma fonte"
-        plural="fontes" options={sourceOptions}
+      <FilterSelect label="Fontes" all="todas" none="nenhuma"
+        options={sourceOptions}
         sel={sourceFilter as Set<string> | null}
         onToggle={id => st().toggleImageSource(id as GeoPhoto['source'])} />
       <select aria-label="Raio de busca" value={radius}
         onChange={e => st().setImageRadius(Number(e.target.value))}>
         {IMAGE_RADII.map(v => <option key={v} value={v}>{distLabel(v)}</option>)}
       </select>
-      <button className="icon" title="Buscar novamente" disabled={loading}
-        onClick={() => st().fetchImages(true)}><RefreshCw /></button>
+      {online && <button className="icon" title="Buscar novamente" disabled={loading}
+        onClick={() => st().fetchImages(true)}><RefreshCw /></button>}
       <input ref={fileRef} type="file" multiple hidden
         accept=".zip,image/jpeg" aria-label="Arquivos de fotos"
         onChange={e => {
@@ -132,10 +133,10 @@ export default function ImagesPanel() {
           e.target.value = '';
           if (files.length) void st().importPhotos(files);
         }} />
-      <button className="icon" disabled={!uid || !!importing?.startsWith('Importando')}
+      {online && <button className="icon" disabled={!uid || !!importing?.startsWith('Importando')}
         title={uid ? 'Enviar .zip ou fotos com GPS no EXIF (públicas para todos)'
           : 'Entre com o Google para enviar fotos'}
-        onClick={() => fileRef.current?.click()}><ImagePlus /></button>
+        onClick={() => fileRef.current?.click()}><ImagePlus /></button>}
       <span>{importing ?? (loading ? 'Buscando fotos…'
         : error ?? (images ? `${visible.length} ${visible.length === 1 ? 'foto' : 'fotos'} · Commons ${photos.filter(p => p.source === 'commons').length} · iNat ${photos.filter(p => p.source === 'inat').length} · Flickr ${photos.filter(p => p.source === 'flickr').length} · Usuários ${photos.filter(p => p.source === 'user').length}` : ''))
         }</span>

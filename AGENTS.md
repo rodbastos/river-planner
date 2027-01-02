@@ -305,7 +305,18 @@ Firestore/Storage.
   tile ausente falha transparente — + hidro baixada no source `hydro`).
 - **GPS**: botão no MapView, só fora do modo leitura (`watchPosition`, source
   `gps`, círculo de precisão, leitura velha fica cinza; `clearWatch` ao
-  desligar/desmontar/trocar rota).
+  desligar/desmontar/trocar rota). O botão abre um dropdown (`gpsMenu`/
+  `.gps-panel`, fecha ao escolher, em clique no mapa ou Esc) com os modos
+  "Seguir posição" / "Só mostrar no mapa" (e "Desligar GPS" quando ligado);
+  o botão distingue os modos por ícone+cor (flecha `Navigation` cor-de-rio =
+  seguindo, mira `LocateFixed` âmbar = só mostrando). Arrastar o mapa,
+  enquadrar rota ou `mapTarget` soltam a câmera sem desligar o GPS. O recentrar por fix só
+  ocorre quando a posição sai de ~15% do centro da tela e **nunca toca o
+  zoom** (só o primeiro fix e o clique em "Seguir posição" forçam ≥14,5).
+  Moveends causados pelo seguir (`followEase`) não gravam `saveView`; o
+  texto da data Esri mantém o último valor durante o movimento e o status
+  "Carregando rios…" só aparece após 600 ms — senão ambos piscavam a cada
+  recentrar.
 - **Testes**: `web/rules.test.mjs` (`@firebase/rules-unit-testing`, exige
   `firebase emulators:start --only firestore`); `node --test routing.test.mjs`
   continua cobrindo rede/geo.
