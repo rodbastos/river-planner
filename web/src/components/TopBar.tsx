@@ -1,4 +1,5 @@
 import { ChartArea, Images, PanelLeft, RadioTower } from 'lucide-react';
+import { useOnline } from '../lib/online';
 import { useStore } from '../store';
 import AuthButton from './AuthButton';
 import { Wordmark } from './Logo';
@@ -12,6 +13,7 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
   const chartOpen = useStore((s) => s.chartOpen);
   const chartMode = useStore((s) => s.chartMode);
   const setChartOpen = useStore((s) => s.setChartOpen);
+  const online = useOnline();
   const hasPoints = useStore((s) =>
     !!s.route || s.waypoints.length > 0 || !!s.putIn || !!s.takeOut);
 
@@ -24,7 +26,7 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
         <Wordmark />
       </div>
       <PlaceSearch mapRef={mapRef} />
-      {route && <button className="btn" aria-pressed={chartMode === 'telemetry' && chartOpen}
+      {route && online && <button className="btn" aria-pressed={chartMode === 'telemetry' && chartOpen}
         title="Telemetria — estações fluviométricas da ANA"
         onClick={() => {
           if (chartMode === 'telemetry') setChartOpen(!chartOpen);

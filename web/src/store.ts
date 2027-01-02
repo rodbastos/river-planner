@@ -413,6 +413,8 @@ export const useStore = create<AppState>((set, get) => ({
   setSlopeScale: (v) => set({ slopeScale: v }),
   setShowLabels: (v) => set({ showLabels: v }),
   setChartMode: (v) => {
+    // Telemetria é rede pura (callables → ANA) — offline nem entra no modo.
+    if (v === 'telemetry' && !navigator.onLine) return;
     set({ chartMode: v });
     if (v === 'telemetry' && !get().telemetryStations && !get().telemetryLoading) {
       void get().fetchStations();
@@ -1021,6 +1023,16 @@ useStore.subscribe((state, prev) => {
     void state.fetchStations();
   }
 });
+
+// Telemetria desabilitada offline: ao cair a conexão com o painel aberto, sai
+// do modo — o marcador da estação some do mapa junto (applyTelemetry).
+if (typeof window !== 'undefined') {
+  window.addEventListener('offline', () => {
+    if (useStore.getState().chartMode === 'telemetry') {
+      useStore.getState().setChartMode('elevation');
+    }
+  });
+}
 
 // As fotos pertencem à rota e aos pontos (marcadores + put-in/take-out):
 // qualquer um alterado com o painel de imagens aberto dispara nova busca (o

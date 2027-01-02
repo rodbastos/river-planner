@@ -155,7 +155,10 @@ Firestore/Storage.
   próximo da rota com a distância. A série plota em grid único: cota (eixo esq), vazão (eixo
   dir) e chuva mm/h em barras invertidas no topo (3º eixo); arraste no gráfico dá zoom no
   período (dataZoomSelect + `inside` na roda) e um botão restaura o período inteiro.
-  Períodos: 7/14/30 dias e 12 meses (padrão).
+  Períodos: 7/14/30 dias e 12 meses (padrão). **Sem modo offline** — os dados são
+  rede pura (callables → ANA): o botão some da TopBar (`useOnline`),
+  `setChartMode('telemetry')` é negado sem conexão e perder a rede com o painel
+  aberto volta o modo para elevação (listener `offline` na store).
 - **Imagens**: modo `images` do painel inferior (botão na TopBar, visível com rota ou pontos) →
   `lib/commons.ts/searchCommonsImages` consulta o MediaWiki Action API do Wikimedia Commons
   (`generator=geosearch`, ns 6, `iiprop=url|mime|extmetadata`, `origin=*` para CORS; raio máx. 10 km),
