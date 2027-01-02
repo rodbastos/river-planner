@@ -92,6 +92,11 @@ Firestore/Storage.
   explode (`Unimplemented type: 4`) e **o tile inteiro do source morre no worker** — somem círculos e
   linhas junto com os rótulos. `glyphSafe` no MapView troca por '·' chars fora das faixas baixadas
   (0–511, 8192–8447) em textos vindos de usuário/dados externos (nota de marcador, nome de estação/rio).
+  **Créditos do rodapé são condicionais**: o AttributionControl cita todo source com layer
+  visível, mesmo vazio — por isso `hydro`/`hydro-labels`/`telemetry-*`/`route`/`slope` ficam com
+  `visibility: none` enquanto não há o que desenhar (hidrografia sem feições na viewport, sem
+  estação selecionada, sem rota), e o `photos` não tem `attribution` (autor/licença de cada foto
+  já vão no popup e no lightbox).
 - **Elevação**: function callable `sample_elevation` (auth obrigatória) → `functions/dem.py`
   amostra o DEM em COGs públicos via rasterio/vsicurl. Único provider: ALOS AW3D30
   v3.2 na coleção JAXA `JAXA.EORC_ALOS.PRISM_AW3D30.v3.2_global` (Wasabi `je-pds`, nível 3, tiles

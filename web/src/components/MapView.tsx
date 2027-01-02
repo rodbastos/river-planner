@@ -95,7 +95,10 @@ async function registerMarkerIcons(map: maplibregl.Map) {
 function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   if (map.getSource('route')) return;
   map.addSource('hydro', { type: 'geojson', data: EMPTY, attribution: 'Hidrografia: ANA · BHO6' });
+  // Layers nascem ocultas — refresh() só as exibe com feições carregadas, o que
+  // também esconde o crédito "Hidrografia" quando não há rios na viewport.
   map.addLayer({ id: 'hydro', type: 'line', source: 'hydro',
+    layout: { visibility: 'none' },
     paint: { 'line-color': riverColor(providerId), 'line-opacity': 0.85,
       'line-width': ['match', ['get', 'rank'], 2, 2.5, 1, 1.6, 0.9] } });
   map.addSource('candidate', { type: 'geojson', data: EMPTY });
@@ -106,7 +109,8 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   // tolerance/(2^z·extent) (~29 km/2^z com os defaults). Fatias da rota (trechos de
   // declividade, seleção, upstream) têm dezenas de metros e sumiam em zoom aberto.
   map.addSource('upstream', { type: 'geojson', data: EMPTY, tolerance: 0 });
-  map.addSource('slope', { type: 'geojson', data: EMPTY, tolerance: 0 });
+  map.addSource('slope', { type: 'geojson', data: EMPTY, tolerance: 0,
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
   map.addSource('others', { type: 'geojson', data: EMPTY });
   map.addSource('selection', { type: 'geojson', data: EMPTY, tolerance: 0 });
   map.addSource('points', { type: 'geojson', data: EMPTY });
@@ -114,8 +118,9 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   map.addSource('kmmarks', { type: 'geojson', data: EMPTY });
   map.addSource('telemetry', { type: 'geojson', data: EMPTY, tolerance: 0,
     attribution: 'Telemetria: ANA · Hidro' });
-  map.addSource('photos', { type: 'geojson', data: EMPTY, tolerance: 0,
-    attribution: 'Fotos: Wikimedia Commons' });
+  // Sem crédito fixo de fotos — autor/licença de cada imagem já vão no popup e
+  // no lightbox; o rodapé não deve citar dado que não está na tela.
+  map.addSource('photos', { type: 'geojson', data: EMPTY, tolerance: 0 });
   map.addSource('gps', { type: 'geojson', data: EMPTY, tolerance: 0 });
 
   map.addLayer({ id: 'others', type: 'line', source: 'others',
@@ -134,7 +139,7 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
     paint: { 'line-color': ['get', 'color'], 'line-width': 5 } });
   map.addLayer({ id: 'hydro-labels', type: 'symbol', source: 'hydro',
     filter: ['has', 'name'],
-    layout: { 'symbol-placement': 'line', 'symbol-spacing': 300,
+    layout: { visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': 300,
       'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'],
       'text-size': ['match', ['get', 'rank'], 2, 15, 1, 13, 11],
       'text-max-angle': 45, 'text-padding': 5 },
@@ -377,7 +382,10 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       const on = st.slopeLayer && st.route && st.profile;
       (map.getSource('slope') as maplibregl.GeoJSONSource | undefined)?.setData(
         on ? slopeFeatures(st.route!.line, st.profile!, st.slopeWindowKm, st.slopeScale) : EMPTY);
-      if (map.getLayer('route')) map.setLayoutProperty('route', 'visibility', on ? 'none' : 'visible');
+      // O MapLibre só exibe o crédito de um source com layer visível — esconder
+      // as vazias evita atribuir dado que não está na tela.
+      if (map.getLayer('slope')) map.setLayoutProperty('slope', 'visibility', on ? 'visible' : 'none');
+      if (map.getLayer('route')) map.setLayoutProperty('route', 'visibility', st.route && !on ? 'visible' : 'none');
     };
     const applyData = () => {
       const st = useStore.getState();
@@ -438,6 +446,10 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         }
       }
       (map.getSource('telemetry') as maplibregl.GeoJSONSource | undefined)?.setData(featureCollection(feats));
+      // Crédito "Telemetria: ANA · Hidro" só com a estação desenhada no mapa.
+      const vis = feats.length ? 'visible' : 'none';
+      for (const id of ['telemetry', 'telemetry-sel', 'telemetry-labels', 'telemetry-link', 'telemetry-link-label'])
+        if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', vis);
     };
     const applyImages = () => {
       const st = useStore.getState();
@@ -701,8 +713,9 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       // Pacote offline: a hidrografia do corredor baixada é a base do mapa —
       // sempre visível, sem chamada de rede.
       if (st.offlineHydro) {
-        if (map.getLayer('hydro')) map.setLayoutProperty('hydro', 'visibility', 'visible');
-        if (map.getLayer('hydro-labels')) map.setLayoutProperty('hydro-labels', 'visibility', 'visible');
+        const has = st.offlineHydro.features.length > 0 ? 'visible' : 'none';
+        if (map.getLayer('hydro')) map.setLayoutProperty('hydro', 'visibility', has);
+        if (map.getLayer('hydro-labels')) map.setLayoutProperty('hydro-labels', 'visibility', has);
         source()?.setData(st.offlineHydro);
         setLayerStatus('');
         return;
@@ -726,10 +739,17 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         });
         if (id !== serial) return;
         // Separate features let MapLibre join adjacent reaches with the same label.
-        source()?.setData({ type: 'FeatureCollection', features: [
+        const fc = { type: 'FeatureCollection' as const, features: [
           ...named.map(({ line, name, rank }) => lineString(line, { name: glyphSafe(name), rank })),
           ...unnamed.flatMap((lines, rank) => lines.length ? [multiLineString(lines, { rank })] : []),
-        ] });
+        ] };
+        source()?.setData(fc);
+        // Sem feições na viewport as layers ficam ocultas — o crédito
+        // "Hidrografia: ANA · BHO6" sai junto (source não é "used").
+        if (map.getLayer('hydro'))
+          map.setLayoutProperty('hydro', 'visibility', rivers && fc.features.length ? 'visible' : 'none');
+        if (map.getLayer('hydro-labels'))
+          map.setLayoutProperty('hydro-labels', 'visibility', showLabels && fc.features.length ? 'visible' : 'none');
         window.clearTimeout(statusTimer);
         setLayerStatus('');
       } catch {
