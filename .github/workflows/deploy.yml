@@ -2,7 +2,7 @@ name: Deploy Firebase
 
 on:
   push:
-    branches: [main]
+    branches: [main, stage]
   workflow_dispatch:
 
 concurrency:
@@ -14,6 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    # main -> production (ygarapp), stage -> stage (river-planner). Segredos
+    # específicos de cada projeto ficam no respectivo GitHub Environment.
+    environment: ${{ github.ref_name == 'main' && 'production' || 'stage' }}
+    env:
+      FIREBASE_PROJECT: ${{ github.ref_name == 'main' && 'ygarapp' || 'river-planner' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -68,6 +73,8 @@ jobs:
       - name: Build
         working-directory: web
         run: |
+          # Fails closed if the environment secrets don't match the target project.
+          test "$VITE_FIREBASE_PROJECT_ID" = "$FIREBASE_PROJECT"
           # Only documented Vite settings may fall back to optional repository variables.
           while read -r key; do
             if [[ -z "${!key:-}" ]]; then
@@ -110,6 +117,6 @@ jobs:
       # Sem o target storage: a SA do CI não tem firebasestorage.defaultBucket.get —
       # storage.rules muda raramente e é deployado manualmente (firebase deploy --only storage).
       - name: Deploy hosting, functions and firestore
-        run: firebase deploy --project river-planner --only hosting,functions,firestore
+        run: firebase deploy --project "$FIREBASE_PROJECT" --only hosting,functions,firestore
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json

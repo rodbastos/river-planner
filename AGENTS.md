@@ -36,19 +36,41 @@ firebase deploy              # hosting + functions + rules
 
 ## CI/CD
 
-`.github/workflows/deploy.yml` — push em `main` (ou `workflow_dispatch` manual) faz deploy
-completo: baixa os tiles BHO6 do asset `bho6-v1.tar` da release `bho6-v1` (o GeoPackage e os
+Dois ambientes: **stage** = projeto `river-planner` (branch `stage`), **prod** = projeto
+`ygarapp` (branch `main`). Aliases no `.firebaserc`: `firebase deploy --project stage|prod`
+(`default` = stage).
+
+`.github/workflows/deploy.yml` — push em `main` ou `stage` (ou `workflow_dispatch` manual no
+branch) faz deploy completo no projeto correspondente (`FIREBASE_PROJECT` por `github.ref_name`):
+baixa os tiles BHO6 do asset `bho6-v1.tar` da release `bho6-v1` (o GeoPackage e os
 binários não são versionados), roda `npm ci` + `node --test routing.test.mjs` + build do `web/`
 e `firebase deploy --only hosting,functions,firestore` (o predeploy `check-build.mjs` valida
-os tiles no `web/dist`). **O target `storage` fica fora do CI**: a SA
+os tiles no `web/dist`). O job usa o GitHub Environment `production`/`stage` conforme o branch
+— os secrets `VITE_FIREBASE_*` e `FIREBASE_SERVICE_ACCOUNT` de cada projeto vivem lá; os demais
+`VITE_*` (ArcGIS, Google Maps, Flickr etc.) seguem em repo secrets/vars compartilhados. O build
+aborta se `VITE_FIREBASE_PROJECT_ID` != `FIREBASE_PROJECT` (proteção contra secret faltante no
+environment cair no fallback do repo). **O target `storage` fica fora do CI**: a SA
 `github-actions@…` não tem `firebasestorage.defaultBucket.get` — `storage.rules` muda
 raramente e é deployado manualmente (`firebase deploy --only storage`; alternativa:
 dar `roles/firebasestorage.admin` à SA e voltar o target).
 
-Secrets do repo: `FIREBASE_SERVICE_ACCOUNT` (JSON da SA `github-actions@river-planner.iam.
-gserviceaccount.com`) e `VITE_*` (espelho de `web/.env.local`; cada um aceita fallback em repo
-variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
+Secrets: `FIREBASE_SERVICE_ACCOUNT` de prod = JSON da SA `github-actions@ygarapp.iam.
+gserviceaccount.com` (mesmas 6 roles da SA homônima do river-planner); o de repo continua sendo
+o do river-planner e serve o environment `stage`. `VITE_FIREBASE_*` de prod vem do web app
+"Ygara" (`1:20942669542:web:42bffac5dc4ec9359d5d27`); localmente `web/.env.production.local`
+(gitignored) sobrepõe o `.env.local` em `vite build`. Para reempacotar os tiles quando a base mudar:
 `tar -cf data/bho6-v1.tar -C web/public bho6 && gh release upload bho6-v1 data/bho6-v1.tar --clobber`.
+
+Checklist de setup do projeto novo (feito p/ `ygarapp`, serve de receita): criar web app
+(`firebase apps:create WEB`), `functions/.env` já vale p/ ambos (ANA_ID compartilhado),
+`echo <senha> | firebase functions:secrets:set ANA_SENHA --project ygarapp --data-file -`,
+SA `github-actions` com roles cloudbuild.builds.editor, cloudfunctions.admin,
+datastore.indexAdmin, firebasehosting.admin, firebaserules.admin, iam.serviceAccountUser,
+GitHub Environments + secrets, e no console: ativar Google sign-in (Authentication) e o
+Firestore/Storage. Pendente em `ygarapp`: ativar `monitoring.googleapis.com` + dar
+`roles/monitoring.viewer` à SA das functions (senão `gmaps_usage` devolve zeros — o Places
+fica ativo em fail-open) e decidir se o Places fica na chave atual (métricas no projeto
+dono da chave, invisíveis ao ygarapp) ou numa chave própria.
 
 ## Decisões de arquitetura
 

@@ -1,5 +1,7 @@
 {
   "projects": {
-    "default": "river-planner"
+    "default": "river-planner",
+    "stage": "river-planner",
+    "prod": "ygarapp"
   }
 }
