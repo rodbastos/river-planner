@@ -57,6 +57,12 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   vêm de `noriocomp` da BHO6, com controle independente das linhas em Camadas → Mapa base.
   Camadas de análise ficam em sources próprios (`route`, `selection`, `points`, `hoverpt`, `kmmarks`,
   `slope`, `hydro`, `candidate`, `snap`, `others`) — troca de basemap não toca nelas (`styledata` re-adiciona).
+  **Toda symbol layer precisa de `text-font: ['Noto Sans Regular']` explícito** — o default do spec
+  (`Open Sans Regular, Arial Unicode MS Regular`) não existe em `public/fonts/`; um range de glifo
+  sem arquivo volta como `index.html` (SPA fallback do dev e rewrite `**` do hosting), o parser pbf
+  explode (`Unimplemented type: 4`) e **o tile inteiro do source morre no worker** — somem círculos e
+  linhas junto com os rótulos. `glyphSafe` no MapView troca por '·' chars fora das faixas baixadas
+  (0–511, 8192–8447) em textos vindos de usuário/dados externos (nota de marcador, nome de estação/rio).
 - **Elevação**: function callable `sample_elevation` (auth obrigatória) → `functions/dem.py`
   amostra o DEM em COGs públicos via rasterio/vsicurl. Único provider: ALOS AW3D30
   v3.2 na coleção JAXA `JAXA.EORC_ALOS.PRISM_AW3D30.v3.2_global` (Wasabi `je-pds`, nível 3, tiles
@@ -191,7 +197,8 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   e a rota em edição (`river-planner:session:v1` — rota, otherLines, comparison, pontos, perfil,
   marcadores, nome e vínculo com expedição salva). Ambas são restauradas na abertura: a visão vence o `frame` inicial
   da rota (ResizeObserver pula o primeiro notify quando há visão salva) e, sem perfil persistido,
-  `fetchProfile` roda quando o auth resolve.
+  `fetchProfile` roda quando o auth resolve. Exceção: ao abrir expedição por `/e/:id` (`loadDoc`), `expedition`
+  já está na store no init do mapa — a visão salva é ignorada e o traçado é sempre enquadrado.
 
 ## Pendências conhecidas
 

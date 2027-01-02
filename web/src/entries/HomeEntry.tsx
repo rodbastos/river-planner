@@ -4,7 +4,7 @@ import { Check, Download, Globe } from 'lucide-react';
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { useAccess } from '../lib/access';
-import Logo from '../components/Logo';
+import { Wordmark } from '../components/Logo';
 import Landscape from '../components/Landscape';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -73,7 +73,7 @@ export default function HomeEntry() {
   return <main className="home">
     <div className="home-hero"><Landscape /></div>
     <div className="home-card">
-      <div className="brand"><Logo /><span>Y<strong>gara</strong></span></div>
+      <div className="brand"><Wordmark /></div>
       <h1>Planeje e navegue expedições nos rios do Brasil</h1>
       <p>
         O Ygara traça o caminho da sua descida ou subida sobre o mapa dos

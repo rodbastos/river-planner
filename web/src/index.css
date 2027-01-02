@@ -42,9 +42,11 @@ header { min-height: 66px; padding: 0 18px 0 12px; border-bottom: 1px solid var(
 header > .btn { flex: none; }
 header > .btn[aria-expanded=true] { color: var(--river); }
 .brand { flex: none; padding: 0 10px; font-size: 21px; letter-spacing: -.9px; font-weight: 800; }
-.brand > svg { width: 33px; height: 33px; stroke-width: 2.4; }
 .brand { margin-right: auto; }
-.brand > svg, .brand strong, h2 svg, .coords svg { color: var(--river); }
+.wordmark { display: inline-flex; align-items: center; }
+.wordmark svg { height: 1.1em; aspect-ratio: 490 / 520; color: var(--river); }
+.wordmark b { font-weight: 800; margin-left: -0.18em; letter-spacing: 0.02em; }
+.brand strong, h2 svg, .coords svg { color: var(--river); }
 .name { border-bottom: 1px solid var(--line); cursor: text; margin: 12px 0 16px; }
 .name:focus-within { border-color: var(--river); }
 .name input { min-width: 0; flex: 1; padding: 5px 0; font-weight: 800; font-size: 19px; outline: none; }
@@ -291,7 +293,6 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
 @media (max-width: 760px) {
   header { padding: 0 8px; min-height: 56px; gap: 4px; }
   .brand { width: auto; padding: 0; gap: 3px; }
-  .brand > svg { width: 26px; }
   .brand span { font-size: 16px; }
   .workspace { flex-direction: column-reverse; }
   .sidebar { height: min(46dvh, 380px); width: 100%; z-index: 3; box-shadow: var(--shadow); }
@@ -306,7 +307,7 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
   .chart { height: min(40dvh, 260px); }
 }
 @media (max-width: 560px) {
-  header .brand span { display: none; }
+  header .brand .wordmark b { display: none; }
   .place-search:focus-within { position: absolute; inset: 9px 8px auto; z-index: 6; max-width: none; }
 }
 @media (max-height: 600px) and (max-width: 760px) {
@@ -327,7 +328,7 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
 }
 .home-card { position: relative; max-width: 560px; width: 100%; margin-top: -64px; padding: 0 24px; }
 .home-card .brand { margin: 0 0 20px; padding: 0; font-size: 30px; }
-.home-card .brand svg { width: 56px; height: 56px; color: var(--river); filter: drop-shadow(0 8px 20px #0009); }
+.home-card .brand svg { color: var(--river); filter: drop-shadow(0 8px 20px #0009); }
 .home-card h1 { font-size: 24px; font-weight: 800; letter-spacing: -.4px; margin-bottom: 14px; }
 .home-card p { font-size: 14px; }
 .home-feats { margin: 14px 0 18px; padding-left: 20px; list-style: disc; font-size: 13px; color: var(--muted); line-height: 1.9; }

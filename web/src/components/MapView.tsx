@@ -30,6 +30,10 @@ function accuracyCircle(center: LonLat, radiusM: number) {
 }
 
 const EMPTY = featureCollection([]);
+// Glifos locais existem só nas faixas 0-511 e 8192-8447. Um caractere fora
+// delas (emoji, →, etc.) pede um .pbf que o servidor responde com o
+// index.html — o parser falha e derruba o tile inteiro do source no worker.
+const glyphSafe = (s: string) => s.replace(/[^\u0000-\u01FF\u2000-\u20FF]/gu, '·');
 // Meandros do Juruá, próximo a Carauari (AM).
 const home: LonLat = [-66.802, -4.83];
 const zoom = 11.65;
@@ -106,6 +110,7 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
     paint: { 'text-color': '#cbf5ff', 'text-halo-color': '#062d40', 'text-halo-width': 1.8 } });
   map.addLayer({ id: 'flow', type: 'symbol', source: 'candidate',
     layout: { 'symbol-placement': 'line', 'symbol-spacing': 65, 'text-field': '›',
+      'text-font': ['Noto Sans Regular'],
       'text-keep-upright': false, 'text-size': 22, 'text-allow-overlap': true },
     paint: { 'text-color': '#092b2b' } });
   map.addLayer({ id: 'offset', type: 'line', source: 'snap',
@@ -116,6 +121,7 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
     paint: { 'circle-color': '#102733', 'circle-radius': 5, 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
   map.addLayer({ id: 'kmmarks', type: 'symbol', source: 'kmmarks',
     layout: { 'text-field': ['get', 'label'], 'text-size': 11,
+      'text-font': ['Noto Sans Regular'],
       'text-offset': [0.6, 0], 'text-anchor': 'left' },
     paint: { 'text-color': '#ffffff', 'text-halo-color': '#000000', 'text-halo-width': 1.2 } });
   map.addLayer({ id: 'kmmarkdots', type: 'circle', source: 'kmmarks',
@@ -128,6 +134,7 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
     } });
   map.addLayer({ id: 'pointlabels', type: 'symbol', source: 'points',
     layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-max-width': 9,
+      'text-font': ['Noto Sans Regular'],
       'text-offset': [0, -1.2], 'text-anchor': 'bottom' },
     paint: { 'text-color': '#fff', 'text-halo-color': '#000', 'text-halo-width': 1.2 } });
   map.addLayer({ id: 'hoverpt', type: 'circle', source: 'hoverpt',
@@ -154,6 +161,7 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   map.addLayer({ id: 'telemetry-labels', type: 'symbol', source: 'telemetry',
     filter: ['==', '$type', 'Point'],
     layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-max-width': 10,
+      'text-font': ['Noto Sans Regular'],
       'text-offset': [0, 1.6], 'text-anchor': 'top', 'text-allow-overlap': true },
     paint: { 'text-color': '#f0abfc', 'text-halo-color': '#1f1530', 'text-halo-width': 1.4 } });
   map.addLayer({ id: 'photos', type: 'circle', source: 'photos',
@@ -303,7 +311,9 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   // init map once
   useEffect(() => {
     if (!ref.current || mapRef.current) return;
-    const savedView = loadView();
+    // Expedição aberta por link (/e/:id) ignora a visão persistida — ela é da
+    // sessão anterior. Sem savedView o primeiro resize enquadra o traçado.
+    const savedView = useStore.getState().expedition ? null : loadView();
     const map = new maplibregl.Map({
       container: ref.current,
       style: provider.style(),
@@ -340,7 +350,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       if (st.putIn) pts.push(tpoint(st.putIn, { role: 'putin', label: 'Put-in' }));
       if (st.takeOut) pts.push(tpoint(st.takeOut, { role: 'takeout', label: 'Take-out' }));
       if (st.markers) st.waypoints.forEach((w, i) =>
-        pts.push(tpoint(w.point, { role: 'waypoint', label: w.note || `${i + 1}`, wpid: w.id, color: w.color })));
+        pts.push(tpoint(w.point, { role: 'waypoint', label: glyphSafe(w.note || `${i + 1}`), wpid: w.id, color: w.color })));
       src('points')?.setData(featureCollection(pts));
       src('selection')?.setData(
         st.route && st.selection
@@ -370,7 +380,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         ? st.telemetryStations?.find(s => s.code === st.stationCode)
         : undefined;
       if (s) {
-        feats.push(tpoint(s.point, { code: s.code, sel: true, label: s.name }));
+        feats.push(tpoint(s.point, { code: s.code, sel: true, label: glyphSafe(s.name) }));
         if (st.route) {
           feats.push(lineString(
             [s.point, pointAtKm(st.route.line, Math.min(s.routeKm, st.route.lengthKm))],
@@ -631,7 +641,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         if (id !== serial) return;
         // Separate features let MapLibre join adjacent reaches with the same label.
         source()?.setData({ type: 'FeatureCollection', features: [
-          ...named.map(({ line, name, rank }) => lineString(line, { name, rank })),
+          ...named.map(({ line, name, rank }) => lineString(line, { name: glyphSafe(name), rank })),
           ...unnamed.flatMap((lines, rank) => lines.length ? [multiLineString(lines, { rank })] : []),
         ] });
         setLayerStatus('');

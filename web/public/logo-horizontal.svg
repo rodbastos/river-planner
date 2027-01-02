@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 560" role="img" aria-labelledby="t">
+  <title id="t">Ygara</title>
+  <g transform="translate(-140 -140)" fill="#52E2C0">
+    <path d="
+      M150 153.6 H272
+      C272 182 283 208 301 226
+      L365 290
+      C371 302 379 310 384 314
+      C389 310 397 302 403 290
+      L467 226
+      C485 208 496 182 496 153.6
+      H618
+      C618 203 598 251 560 289
+      L476 355
+      C446 388 439 418 439 450
+      V514
+      C439 565 415 608 384 650
+      C353 608 329 565 329 514
+      V450
+      C329 418 322 388 292 355
+      L208 289
+      C170 251 150 203 150 153.6 Z"/>
+  </g>
+  <text x="360" y="470" font-family="Manrope, 'Manrope Variable', system-ui, sans-serif"
+    font-weight="800" font-size="430" letter-spacing="10" fill="#F2F7FA">gara</text>
+</svg>

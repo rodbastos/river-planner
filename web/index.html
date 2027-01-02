@@ -18,7 +18,9 @@
       .home-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(#0e1c2700 42%, #0e1c27); }
       .home-card { position: relative; max-width: 560px; width: 100%; margin-top: -64px; padding: 0 24px; }
       .home-card .brand { display: flex; align-items: center; gap: 9px; font-size: 30px; font-weight: 800; letter-spacing: -.9px; margin-bottom: 20px; }
-      .home-card .brand svg { width: 56px; height: 56px; color: #52e2c0; }
+      .wordmark { display: inline-flex; align-items: center; }
+      .wordmark svg { height: 1.1em; aspect-ratio: 490 / 520; color: #52e2c0; }
+      .wordmark b { font-weight: 800; margin-left: -0.18em; letter-spacing: 0.02em; }
       .home-card h1 { font-size: 24px; font-weight: 800; letter-spacing: -.4px; margin-bottom: 14px; }
       .home-card p, .home-feats { font-size: 14px; color: #a2b6c2; }
       .home-feats { padding-left: 20px; line-height: 1.9; }
@@ -57,13 +59,7 @@
         </g>
       </svg></div>
       <div class="home-card">
-        <div class="brand"><svg viewBox="0 0 768 768" fill="none" aria-hidden="true">
-          <defs><linearGradient id="yg-bg" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#17333C" /><stop offset="1" stop-color="#0E2329" />
-          </linearGradient></defs>
-          <rect width="768" height="768" rx="166.4" fill="url(#yg-bg)" />
-          <path fill="currentColor" d="M150 153.6 H272 C272 182 283 208 301 226 L365 290 C378 304 384 314 384 330 C384 314 390 304 403 290 L467 226 C485 208 496 182 496 153.6 H618 C618 203 598 251 560 289 L476 355 C446 388 439 418 439 450 V514 C439 565 415 608 384 650 C353 608 329 565 329 514 V450 C329 418 322 388 292 355 L208 289 C170 251 150 203 150 153.6 Z" />
-        </svg><span>Y<strong>gara</strong></span></div>
+        <div class="brand"><span class="wordmark" role="img" aria-label="Ygara"><svg viewBox="140 140 490 520" fill="none" aria-hidden="true"><path fill="currentColor" d="M150 153.6 H272 C272 182 283 208 301 226 L365 290 C371 302 379 310 384 314 C389 310 397 302 403 290 L467 226 C485 208 496 182 496 153.6 H618 C618 203 598 251 560 289 L476 355 C446 388 439 418 439 450 V514 C439 565 415 608 384 650 C353 608 329 565 329 514 V450 C329 418 322 388 292 355 L208 289 C170 251 150 203 150 153.6 Z" /></svg><b aria-hidden="true">gara</b></span></div>
         <h1>Planeje e navegue expedições nos rios do Brasil</h1>
         <p>O Ygara traça o caminho da sua descida ou subida sobre o mapa dos rios, mostra onde a correnteza aperta e guarda corredeiras, acampamentos e pontos de apoio. Depois é só mandar o link para quem vai junto — e levar tudo no bolso, mesmo sem sinal.</p>
         <ul class="home-feats">

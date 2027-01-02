@@ -1,7 +1,7 @@
 import { ChartArea, Images, PanelLeft, RadioTower } from 'lucide-react';
 import { useStore } from '../store';
 import AuthButton from './AuthButton';
-import Logo from './Logo';
+import { Wordmark } from './Logo';
 import PlaceSearch from './PlaceSearch';
 
 export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSearch>) {
@@ -20,7 +20,7 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
         aria-expanded={sidebarOpen} aria-label="Painel de rotas"
         onClick={() => setSidebarOpen(!sidebarOpen)}><PanelLeft /></button>
       <div className="brand">
-        <Logo /><span>Y<strong>gara</strong></span>
+        <Wordmark />
       </div>
       <PlaceSearch mapRef={mapRef} />
       {route && <button className="btn" aria-pressed={chartMode === 'telemetry' && chartOpen}
