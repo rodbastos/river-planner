@@ -279,9 +279,9 @@ Firestore/Storage.
   `/app` planejador (conta Google com e-mail verificado), `/e/:id` expedição por
   link (leitura para todos; autor edita; demais podem duplicar). Entradas em
   `web/src/entries/`. `noindex` em `/app` e `/e/**` via headers do Hosting.
-  Visitante sem conta ou sem sessão de edição no navegador abre `/e/:id`
-  **mapa-first** (`clean` no `loadDoc`: sidebar e painel inferior fechados —
-  abre pelos botões da TopBar); dono e usuários com sessão veem os painéis.
+  Toda abertura de `/e/:id` (rede ou pacote offline, dono ou visitante) começa
+  **mapa-first** — `loadDoc` fecha `sidebarOpen`/`chartOpen`; os painéis abrem
+  pelos botões da TopBar.
 - **Acesso**: cadastro aberto — `approved()` nas rules = `signedIn() + email_verified`;
   `_require_approved` nas callables idem. Sem convite nem aprovação manual.
 - **Compartilhar**: `expedition_get` (on_request público em `functions/main.py`)

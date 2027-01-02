@@ -4,7 +4,7 @@ import App from '../App';
 import { useAccess } from '../lib/access';
 import { fetchSharedExpedition } from '../lib/expeditions';
 import { getPackage } from '../lib/offline';
-import { lastSessionUser, loadSession, setSessionUser, useStore } from '../store';
+import { lastSessionUser, setSessionUser, useStore } from '../store';
 
 /**
  * /e/:id — uma interface de mapa para autores e visitantes.
@@ -25,9 +25,6 @@ export default function ExpeditionEntry() {
   useEffect(() => {
     if (loading || !id) return;
     setSessionUser(user?.uid ?? null);
-    // Visitante sem conta ou sem sessão de edição neste navegador abre o link
-    // direto no mapa — sidebar e gráfico ficam fechados até ele abrir na TopBar.
-    const clean = (editable: boolean) => !editable && (!user || !loadSession());
     let live = true;
     setStatus('loading');
     (async () => {
@@ -35,7 +32,7 @@ export default function ExpeditionEntry() {
         const exp = await fetchSharedExpedition(id);
         if (!live) return;
         const editable = exp.mine && invite === 'approved';
-        useStore.getState().loadDoc(exp, { editable, clean: clean(editable) });
+        useStore.getState().loadDoc(exp, { editable });
         setStatus('ready');
       } catch {
         // Sem resposta (modo avião, queda de rede): tenta a cópia baixada
@@ -46,7 +43,7 @@ export default function ExpeditionEntry() {
         if (!live) return;
         if (pkg) {
           const editable = !!user && invite === 'approved' && pkg.uid === user.uid;
-          useStore.getState().loadDoc(pkg.payload, { editable, hydro: pkg.hydro, clean: clean(editable) });
+          useStore.getState().loadDoc(pkg.payload, { editable, hydro: pkg.hydro });
           setStatus('ready');
         } else {
           setStatus('missing');

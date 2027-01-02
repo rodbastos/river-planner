@@ -343,8 +343,6 @@ interface AppState extends ReturnType<typeof loadLayers> {
   loadDoc: (exp: SharedExpedition, opts: {
     editable: boolean;
     hydro?: FeatureCollection | null;
-    /** Visitante sem conta/histórico: abre direto no mapa, painéis fechados. */
-    clean?: boolean;
   }) => void;
 }
 
@@ -957,7 +955,7 @@ export const useStore = create<AppState>((set, get) => ({
     });
   },
 
-  loadDoc: (exp, { editable, hydro: hydroData, clean }) => {
+  loadDoc: (exp, { editable, hydro: hydroData }) => {
     nextRequest();
     const profile = exp.profile?.raw?.some(v => v != null)
       ? processProfile(exp.route, exp.profile)
@@ -968,8 +966,9 @@ export const useStore = create<AppState>((set, get) => ({
       picking: null,
       hoverKm: null,
       selection: null,
-      chartOpen: !clean,
-      sidebarOpen: !clean,
+      // Toda abertura de /e/:id começa mapa-first — painéis abrem pela TopBar.
+      chartOpen: false,
+      sidebarOpen: false,
       route: {
         line: exp.route,
         name: exp.name,
