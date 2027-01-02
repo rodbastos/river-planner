@@ -399,7 +399,7 @@ test('secondary Overpass fills the response cache when tiles and primary are dow
     const result = await refineNewRoute(line, new AbortController().signal);
     assert.equal(result.properties.osmRefined, true);
   }
-  assert.deepEqual(calls, ['overpass-api.de', 'overpass.private.coffee']);
+  assert.deepEqual(calls, ['overpass-api.de', 'overpass.kumi.systems']);
 });
 
 test('new routes sample elevations only after OSM refinement, with BHO6 fallback and cancellation', async t => {
