@@ -5,13 +5,13 @@ import { Crosshair, Expand, Layers, Locate, LocateFixed, LocateOff, MapPin, Wifi
 import maplibregl from 'maplibre-gl';
 import nearestPointOnLine from '@turf/nearest-point-on-line';
 import { featureCollection, lineString, multiLineString, point as tpoint } from '@turf/helpers';
-import { loadView, saveView, SLOPE_WINDOWS, useStore } from '../store';
+import { activeImagePoints, loadView, saveView, SLOPE_WINDOWS, useStore } from '../store';
 import { useOnline } from '../lib/online';
 import { esriCaptureDate, getProvider, listProviders, offlineProvider } from '../lib/basemaps';
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
 import { searchBridges } from '../lib/bridges';
-import { MARKER_ICONS, markerImageId, waypointIcon } from '../lib/markerIcons';
+import { MAP_ICONS, markerImageId, waypointIcon, type MapIconId } from '../lib/markerIcons';
 import type { LonLat, TelemetryStation, Waypoint } from '../types';
 import WaypointPopup from './WaypointPopup';
 import type { Feature, Point } from 'geojson';
@@ -73,8 +73,8 @@ const pointColor = ['match', ['get', 'role'], 'putin', '#52e2c0', 'takeout', '#f
 // marcador, como o círculo fazia.
 async function registerMarkerIcons(map: maplibregl.Map) {
   const px = 64, pad = 10;
-  await Promise.all(Object.entries(MARKER_ICONS).map(async ([id, { Icon }]) => {
-    const name = markerImageId(id as keyof typeof MARKER_ICONS);
+  await Promise.all(Object.entries(MAP_ICONS).map(async ([id, { Icon }]) => {
+    const name = markerImageId(id as MapIconId);
     if (map.hasImage(name)) return;
     const host = document.createElement('div');
     const root = createRoot(host);
@@ -202,9 +202,12 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
       'text-font': ['Noto Sans Regular'],
       'text-offset': [0, 1.6], 'text-anchor': 'top', 'text-allow-overlap': true },
     paint: { 'text-color': '#f0abfc', 'text-halo-color': '#1f1530', 'text-halo-width': 1.4 } });
-  map.addLayer({ id: 'photos', type: 'circle', source: 'photos',
-    paint: { 'circle-radius': 5.5, 'circle-color': '#c4b5fd',
-      'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } });
+  // Ícone de câmera (SDF, mesmo pipeline dos marcadores) no lugar do círculo —
+  // o hit-test continua na layer 'photos'.
+  map.addLayer({ id: 'photos', type: 'symbol', source: 'photos',
+    layout: { 'icon-image': markerImageId('photo'), 'icon-size': 0.7,
+      'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    paint: { 'icon-color': '#c4b5fd', 'icon-halo-color': '#102733', 'icon-halo-width': 1.4 } });
   map.addLayer({ id: 'gps-accuracy', type: 'fill', source: 'gps',
     filter: ['==', '$type', 'Polygon'],
     paint: { 'fill-color': '#38bdf8', 'fill-opacity': 0.15 } });
@@ -404,9 +407,10 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       const feats: Feature[] = [];
       if (st.chartMode === 'images' && st.chartOpen && st.images) {
         const wids = new Set(st.waypoints.map(w => w.id));
+        const pointFilter = activeImagePoints(st);
         for (const p of st.images) {
-          if (st.imageWaypointId && p.wpid !== st.imageWaypointId) continue;
-          if (st.imageSource && p.source !== st.imageSource) continue;
+          if (pointFilter && !pointFilter.has(p.wpid ?? '')) continue;
+          if (st.imageSources.size && !st.imageSources.has(p.source)) continue;
           // Foto na coordenada de um marcador: sem ponto próprio — o thumbnail
           // aparece no popup do marcador em vez de um dot sobreposto.
           if (p.wpid && wids.has(p.wpid) && p.dist < 15) continue;
@@ -447,8 +451,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
           s.slopeScale !== prev.slopeScale || s.slopeWindowKm !== prev.slopeWindowKm) applySlope();
       if (s.telemetryStations !== prev.telemetryStations || s.stationCode !== prev.stationCode ||
           s.chartMode !== prev.chartMode) applyTelemetry();
-      if (s.images !== prev.images || s.imageWaypointId !== prev.imageWaypointId ||
-          s.imageSource !== prev.imageSource ||
+      if (s.images !== prev.images || s.imagePoints !== prev.imagePoints ||
+          s.imageSources !== prev.imageSources ||
           s.chartMode !== prev.chartMode || s.chartOpen !== prev.chartOpen ||
           s.waypoints !== prev.waypoints) applyImages();
     });
@@ -494,7 +498,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         const dist = p.dist >= 950 ? `${(p.dist / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km`
           : `${p.dist} m`;
         const date = p.date ? (p.date.length === 4 ? p.date : p.date.split('-').reverse().join('/')) : '';
-        new maplibregl.Popup({ closeButton: false, className: 'marker-pop photo-pop', offset: 10, maxWidth: '280px' })
+        new maplibregl.Popup({ closeButton: false, className: 'marker-pop photo-pop', offset: 14, maxWidth: '280px' })
           .setLngLat((photo.geometry as Point).coordinates as LonLat)
           .setHTML(`<a href="${esc(p.page)}" target="_blank" rel="noopener noreferrer">` +
             `<img src="${esc(p.thumb)}" alt="" loading="lazy"/></a><b>${esc(p.name)}</b><br/>` +

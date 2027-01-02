@@ -16,7 +16,7 @@ export default function App() {
   const chartMode = useStore((s) => s.chartMode);
   const telemetryPanel = useStore((s) => s.chartMode === 'telemetry' && !!s.route);
   const imagesPanel = useStore((s) =>
-    s.chartMode === 'images' && (s.waypoints.length > 0 || !!s.putIn || !!s.takeOut));
+    s.chartMode === 'images' && (!!s.route || s.waypoints.length > 0 || !!s.putIn || !!s.takeOut));
   const readOnly = useStore((s) => s.readOnly);
 
   return (

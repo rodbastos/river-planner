@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { ChevronDown, ExternalLink, ImagePlus, LocateFixed, MapPinPlus, RefreshCw, Trash2, X } from 'lucide-react';
-import { useStore } from '../store';
+import { activeImagePoints, IMAGE_RADII, useStore } from '../store';
 import { auth } from '../lib/firebase';
 import { flickrEnabled } from '../lib/flickr';
 import { thumbAt } from '../lib/commons';
@@ -25,53 +25,103 @@ function markerMap(putIn: GeoPhoto['point'] | null, waypoints: { id: string; not
   return markers;
 }
 
-const RADII = [[500, '500 m'], [1000, '1 km'], [2000, '2 km'], [5000, '5 km'], [10000, '10 km']] as const;
 const fmt = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
 const distLabel = (m: number) => m >= 950 ? `${fmt(m / 1000)} km` : `${Math.round(m)} m`;
 const fmtDate = (iso: string) => iso.length === 4 ? iso
   : iso.length === 7 ? `${iso.slice(5, 7)}/${iso.slice(0, 4)}`
   : `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 
+interface FilterOption { id: string; label: string; color?: string }
+
+/** Dropdown com seleção múltipla — sel null = tudo selecionado. */
+function FilterSelect({ label, empty, none, plural, options, sel, onToggle }: {
+  label: string;
+  /** Texto do botão quando nada filtra (seleção vazia). */
+  empty: string;
+  /** Texto quando a seleção não cobre nenhum item da lista. */
+  none: string;
+  /** Substantivo para "N {plural}" com mais de uma seleção. */
+  plural: string;
+  options: FilterOption[];
+  sel: Set<string> | null;
+  onToggle: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  const n = sel ? options.filter(o => sel.has(o.id)).length : options.length;
+  const summary = !sel || n === options.length ? empty
+    : n === 0 ? none
+    : n === 1 ? options.find(o => sel.has(o.id))!.label
+    : `${n} ${plural}`;
+  return <div className="fsel" ref={ref}>
+    <button type="button" aria-label={label} aria-expanded={open}
+      title={label} onClick={() => setOpen(!open)}>
+      <span className="truncate">{summary}</span><ChevronDown />
+    </button>
+    {open && <div className="fsel-panel">
+      {options.map(o => <label key={o.id} className="fsel-row">
+        {o.color && <i className="fsel-dot" style={{ background: o.color }} />}
+        <span className="truncate">{o.label}</span>
+        <input type="checkbox" role="switch" checked={!sel || sel.has(o.id)}
+          onChange={() => onToggle(o.id)} />
+      </label>)}
+      {!options.length && <p className="fsel-empty">Nenhum item.</p>}
+    </div>}
+  </div>;
+}
+
 export default function ImagesPanel() {
   const waypoints = useStore(s => s.waypoints);
   const putIn = useStore(s => s.putIn);
   const takeOut = useStore(s => s.takeOut);
+  const hasRoute = useStore(s => !!s.route);
   const images = useStore(s => s.images);
   const loading = useStore(s => s.imagesLoading);
   const error = useStore(s => s.imagesError);
   const radius = useStore(s => s.imageRadius);
-  const filter = useStore(s => s.imageWaypointId);
-  const source = useStore(s => s.imageSource);
+  const pointsSel = useStore(s => s.imagePoints);
+  const sourcesSel = useStore(s => s.imageSources);
   const importing = useStore(s => s.photoImport);
   const uid = useUid();
   const fileRef = useRef<HTMLInputElement>(null);
   const st = useStore.getState;
 
   const markers = markerMap(putIn, waypoints, takeOut);
-  const photos = (images ?? []).filter(p => !filter || p.wpid === filter);
-  const visible = photos.filter(p => !source || p.source === source);
+  const pointOptions: FilterOption[] = [...markers.entries()]
+    .map(([id, m]) => ({ id, label: m.label, color: m.color }));
+  const sourceOptions: FilterOption[] = [
+    { id: 'commons', label: 'Wikimedia Commons' },
+    { id: 'inat', label: 'iNaturalist' },
+    ...(flickrEnabled ? [{ id: 'flickr', label: 'Flickr' }] : []),
+    { id: 'user', label: 'Usuários' },
+  ];
+  const pointFilter = activeImagePoints({ imagePoints: pointsSel, putIn, takeOut, waypoints });
+  const sourceFilter = sourcesSel.size ? sourcesSel : null;
+  const photos = (images ?? [])
+    .filter(p => !pointFilter || pointFilter.has(p.wpid ?? ''));
+  const visible = photos
+    .filter(p => !sourceFilter || sourceFilter.has(p.source));
 
   return <>
     <div className="chart-tools">
-      <select aria-label="Ponto" value={filter ?? ''}
-        onChange={e => st().setImageWaypoint(e.target.value || null)}>
-        <option value="">Todos os pontos</option>
-        {putIn && <option value="putin">Put-in</option>}
-        {waypoints.map((w, i) =>
-          <option key={w.id} value={w.id}>{w.note || `Marcador ${i + 1}`}</option>)}
-        {takeOut && <option value="takeout">Take-out</option>}
-      </select>
-      <select aria-label="Fonte" value={source ?? ''}
-        onChange={e => st().setImageSource((e.target.value || null) as GeoPhoto['source'] | null)}>
-        <option value="">Todas as fontes</option>
-        <option value="commons">Wikimedia Commons</option>
-        <option value="inat">iNaturalist</option>
-        {flickrEnabled && <option value="flickr">Flickr</option>}
-        <option value="user">Usuários</option>
-      </select>
+      <FilterSelect label="Pontos" empty="Todos os pontos" none="Nenhum ponto"
+        plural="pontos" options={pointOptions} sel={pointFilter}
+        onToggle={id => st().toggleImagePoint(id)} />
+      <FilterSelect label="Fontes" empty="Todas as fontes" none="Nenhuma fonte"
+        plural="fontes" options={sourceOptions}
+        sel={sourceFilter as Set<string> | null}
+        onToggle={id => st().toggleImageSource(id as GeoPhoto['source'])} />
       <select aria-label="Raio de busca" value={radius}
         onChange={e => st().setImageRadius(Number(e.target.value))}>
-        {RADII.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        {IMAGE_RADII.map(v => <option key={v} value={v}>{distLabel(v)}</option>)}
       </select>
       <button className="icon" title="Buscar novamente" disabled={loading}
         onClick={() => st().fetchImages(true)}><RefreshCw /></button>
@@ -110,8 +160,9 @@ export default function ImagesPanel() {
         })}
       </div>}
       {images && !visible.length && !loading && <p>
-        Nenhuma foto {source ? 'da fonte selecionada ' : ''}georreferenciada num raio
-        de {distLabel(radius)} dos pontos. Tente ampliar o raio.
+        Nenhuma foto {sourcesSel.size ? 'das fontes selecionadas ' : ''}georreferenciada
+        num raio de {distLabel(radius)} {hasRoute ? 'da rota' : 'dos pontos'}.
+        Tente ampliar o raio.
       </p>}
     </div>
   </>;

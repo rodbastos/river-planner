@@ -12,7 +12,8 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
   const chartOpen = useStore((s) => s.chartOpen);
   const chartMode = useStore((s) => s.chartMode);
   const setChartOpen = useStore((s) => s.setChartOpen);
-  const hasPoints = useStore((s) => s.waypoints.length > 0 || !!s.putIn || !!s.takeOut);
+  const hasPoints = useStore((s) =>
+    !!s.route || s.waypoints.length > 0 || !!s.putIn || !!s.takeOut);
 
   return (
     <header>
@@ -33,7 +34,7 @@ export default function TopBar({ mapRef }: React.ComponentProps<typeof PlaceSear
           }
         }}><RadioTower /><span>Telemetria</span></button>}
       {hasPoints && <button className="btn" aria-pressed={chartMode === 'images' && chartOpen}
-        title="Imagens — fotos do Wikimedia Commons próximas aos pontos da rota"
+        title="Imagens — fotos georreferenciadas ao longo da rota"
         onClick={() => {
           if (chartMode === 'images') setChartOpen(!chartOpen);
           else {

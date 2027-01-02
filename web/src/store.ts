@@ -14,9 +14,10 @@ import { searchInatPhotos } from './lib/inat';
 import { searchFlickrPhotos, flickrEnabled } from './lib/flickr';
 import { deleteUserPhoto, importUserPhotos, searchUserPhotos, uploadUserPhotoAt } from './lib/userphotos';
 import { lengthKm, resample, processProfile, breakCandidates, pixelPaths, profileDiagnosticsCsv,
-  straightKm, SAMPLE_STEP_M, PROFILE_ALGO_VERSION, type SlopeScale } from './lib/geo';
+  straightKm, distToLineM, pointAtKm, SAMPLE_STEP_M, PROFILE_ALGO_VERSION,
+  type SlopeScale } from './lib/geo';
 import type { BridgeCrossing } from './lib/bridges';
-import type { SharedExpedition } from './lib/expeditions';
+import type { ImageFilters, SharedExpedition } from './lib/expeditions';
 import { WAYPOINT_DEFAULT_COLOR } from './types';
 import type { BreakSide, ChartMode, ElevationProfile, GeoPhoto, LonLat, RouteData, TelemetrySample, TelemetryStation, TelemetryStats, TrackImport, Waypoint } from './types';
 
@@ -26,7 +27,63 @@ const SESSION_KEY = 'river-planner:session:v1';
 const LAST_UID_KEY = 'river-planner:last-uid:v1';
 const HIDDEN_KEY = 'river-planner:hidden-images:v1';
 const HIDDEN_BRIDGES_KEY = 'river-planner:hidden-bridges:v1';
+const IMG_FILTER_KEY = 'river-planner:image-filters:v1';
 export const SLOPE_WINDOWS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
+/** Opções do seletor de raio do painel de imagens (metros). */
+export const IMAGE_RADII = [500, 1000, 2000, 5000, 10000] as const;
+/** Raio pedido a cada fonte por centro de busca (teto do geosearch Commons/iNat). */
+const IMAGE_FETCH_RADIUS_M = 10_000;
+/** Teto de centros amostrados na rota (cada um vira uma requisição por fonte). */
+const IMAGE_MAX_CENTERS = 60;
+/** Limite de resultados por centro no geosearch do Commons (máx. 500). */
+const IMAGE_COMMONS_LIMIT = 250;
+const IMAGE_SOURCES: GeoPhoto['source'][] = ['commons', 'inat', 'flickr', 'user'];
+
+function loadImageFilters() {
+  const d = { points: new Set<string>(), sources: new Set<GeoPhoto['source']>(), radius: 500 };
+  try {
+    const v = JSON.parse(localStorage.getItem(IMG_FILTER_KEY) ?? '{}');
+    for (const id of Array.isArray(v.p) ? v.p : []) {
+      if (typeof id === 'string') d.points.add(id);
+    }
+    for (const s of Array.isArray(v.s) ? v.s : []) {
+      // Flickr só conta se a chave existir neste build.
+      if (IMAGE_SOURCES.includes(s) && (s !== 'flickr' || flickrEnabled)) d.sources.add(s);
+    }
+    if ((IMAGE_RADII as readonly number[]).includes(v.r)) d.radius = v.r;
+  } catch { /* blocked or malformed storage */ }
+  return d;
+}
+
+/** Filtros vindos do doc da expedição sobrepõem os do localStorage ao abrir a rota. */
+function imageFiltersState(f: ImageFilters | null | undefined) {
+  if (!f || typeof f !== 'object') return {};
+  const sources = new Set((Array.isArray(f.sources) ? f.sources : [])
+    .filter((s): s is GeoPhoto['source'] =>
+      IMAGE_SOURCES.includes(s as GeoPhoto['source']) && (s !== 'flickr' || flickrEnabled)));
+  return {
+    imagePoints: new Set((Array.isArray(f.points) ? f.points : [])
+      .filter(p => typeof p === 'string')),
+    imageSources: sources,
+    imageRadius: (IMAGE_RADII as readonly number[]).includes(f.radius as number)
+      ? f.radius as number : 500,
+  };
+}
+
+/** Ids dos pontos nomeados atuais (put-in, marcadores, take-out). */
+function namedPointIds(s: { putIn: LonLat | null; takeOut: LonLat | null; waypoints: Waypoint[] }) {
+  return new Set([...(s.putIn ? ['putin'] : []), ...s.waypoints.map(w => w.id),
+    ...(s.takeOut ? ['takeout'] : [])]);
+}
+
+/** Seleção do filtro de pontos, podada aos ids atuais; null = sem filtro (todos). */
+export function activeImagePoints(
+  s: { imagePoints: Set<string>; putIn: LonLat | null; takeOut: LonLat | null; waypoints: Waypoint[] },
+) {
+  const valid = namedPointIds(s);
+  const eff = new Set([...s.imagePoints].filter(id => valid.has(id)));
+  return eff.size ? eff : null;
+}
 
 function loadHiddenSet(key: string) {
   try {
@@ -211,12 +268,12 @@ interface AppState extends ReturnType<typeof loadLayers> {
   images: GeoPhoto[] | null;
   imagesLoading: boolean;
   imagesError: string | null;
-  /** Raio da busca, em metros (geosearch máx. 10 km). */
+  /** Raio do corredor de busca ao longo da rota, em metros. */
   imageRadius: number;
-  /** Filtro do painel: null = todos os pontos. */
-  imageWaypointId: string | null;
-  /** Filtro do painel por fonte: null = todas. */
-  imageSource: GeoPhoto['source'] | null;
+  /** Filtro do painel por ponto: vazio = todos os pontos. */
+  imagePoints: Set<string>;
+  /** Filtro da busca/exibição por fonte: vazio = todas. */
+  imageSources: Set<GeoPhoto['source']>;
   /** Fotos ocultadas pelo usuário (ids), persistidas em localStorage. */
   hiddenImages: Set<string>;
   /** Pontes ocultadas pelo usuário (ids das travessias), persistidas em localStorage. */
@@ -262,8 +319,8 @@ interface AppState extends ReturnType<typeof loadLayers> {
   uploadWaypointPhoto: (w: Waypoint, file: File) => Promise<boolean>;
   deletePhoto: (p: GeoPhoto) => Promise<void>;
   setImageRadius: (m: number) => void;
-  setImageWaypoint: (id: string | null) => void;
-  setImageSource: (s: GeoPhoto['source'] | null) => void;
+  toggleImagePoint: (id: string) => void;
+  toggleImageSource: (s: GeoPhoto['source']) => void;
   setSidebarOpen: (v: boolean) => void;
   setRoute: (r: RouteData | null) => void;
   setPutIn: (v: LonLat | null) => void;
@@ -311,6 +368,7 @@ function nextRequest() {
 }
 const bootSession = loadSession();
 const bootLayers = loadLayers();
+const bootImgFilters = loadImageFilters();
 
 export const useStore = create<AppState>((set, get) => ({
   ...idle,
@@ -335,9 +393,9 @@ export const useStore = create<AppState>((set, get) => ({
   images: null,
   imagesLoading: false,
   imagesError: null,
-  imageRadius: 5000,
-  imageWaypointId: null,
-  imageSource: null,
+  imageRadius: bootImgFilters.radius,
+  imagePoints: bootImgFilters.points,
+  imageSources: bootImgFilters.sources,
   photoImport: null,
   photoView: null,
   hiddenImages: loadHiddenSet(HIDDEN_KEY),
@@ -477,9 +535,7 @@ export const useStore = create<AppState>((set, get) => ({
   setPoints: (putIn, takeOut) => {
     if (get().readOnly) return;
     nextRequest();
-    const f = get().imageWaypointId;
-    set({ ...idle, putIn, takeOut, picking: null,
-      imageWaypointId: (f === 'putin' && !putIn) || (f === 'takeout' && !takeOut) ? null : f });
+    set({ ...idle, putIn, takeOut, picking: null });
   },
   addWaypoint: (point, init) => {
     if (get().readOnly) return;
@@ -523,63 +579,103 @@ export const useStore = create<AppState>((set, get) => ({
     if (removed?.ref) get().hideBridge(removed.ref);
     set({
       waypoints: get().waypoints.filter((w) => w.id !== id),
-      imageWaypointId: get().imageWaypointId === id ? null : get().imageWaypointId,
     });
   },
   setImageRadius: (v) => set({ imageRadius: v }),
-  setImageWaypoint: (id) => set({ imageWaypointId: id }),
-  setImageSource: (v) => set({ imageSource: v }),
+  toggleImagePoint: (id) => set((s) => {
+    // Set vazia = todos; partir dela e desmarcar vira seleção explícita do resto.
+    const valid = namedPointIds(s);
+    const sel = new Set([...s.imagePoints].filter(i => valid.has(i)));
+    if (!sel.size) for (const i of valid) sel.add(i);
+    if (sel.has(id)) sel.delete(id); else sel.add(id);
+    return { imagePoints: sel.size === valid.size ? new Set() : sel };
+  }),
+  toggleImageSource: (s) => set((st) => {
+    const enabled = IMAGE_SOURCES.filter(x => x !== 'flickr' || flickrEnabled);
+    const sel = st.imageSources.size ? new Set(st.imageSources) : new Set(enabled);
+    if (sel.has(s)) sel.delete(s); else sel.add(s);
+    return { imageSources: sel.size === enabled.length ? new Set() : sel };
+  }),
   setPhotoView: (p) => set({ photoView: p }),
   fetchImages: async (force = false) => {
-    const { waypoints, putIn, takeOut, imageRadius } = get();
-    // Put-in e take-out entram como centros de busca com ids sintéticos.
-    const centers = [
+    const { waypoints, putIn, takeOut, imageRadius, route, imageSources } = get();
+    // Pontos nomeados: atribuição das fotos (wpid) e centros quando não há rota.
+    const named = [
       ...(putIn ? [{ id: 'putin', point: putIn as LonLat }] : []),
       ...waypoints.map(w => ({ id: w.id, point: w.point as LonLat })),
       ...(takeOut ? [{ id: 'takeout', point: takeOut as LonLat }] : []),
     ];
+    // Centros de busca amostrados ao longo do traçado: círculos de fetchR metros
+    // cobrem o corredor de imageRadius com folga. Sem rota, busca nos pontos.
+    const totalKm = route?.lengthKm ?? 0;
+    const line = route && totalKm > 0 ? route.line : null;
+    let centers: LonLat[];
+    let fetchR = imageRadius;
+    if (line) {
+      // Espaçamento para cobrir o corredor com círculos de IMAGE_FETCH_RADIUS_M,
+      // no dobro da folga mínima (sobreposição melhora o recall quando a fonte
+      // trunca os resultados mais próximos ao centro).
+      const spacingKm = Math.max(1.5,
+        Math.sqrt(Math.max(IMAGE_FETCH_RADIUS_M ** 2 - imageRadius ** 2, 0)) / 1000);
+      const n = Math.min(IMAGE_MAX_CENTERS, Math.max(1, Math.ceil(totalKm / spacingKm)));
+      const stepKm = totalKm / n;
+      centers = Array.from({ length: n + 1 }, (_, i) => pointAtKm(line, i * stepKm));
+      fetchR = Math.min(IMAGE_FETCH_RADIUS_M,
+        Math.hypot(stepKm * 500, imageRadius) + 250);
+    } else {
+      centers = named.map(c => c.point);
+    }
     if (!centers.length) {
       set({ images: [], imagesLoading: false, imagesError: null });
       return;
     }
     const id = ++imagesReq;
     set({ imagesLoading: true, imagesError: null });
+    // Fontes desmarcadas no filtro nem são consultadas.
+    const want = (s: GeoPhoto['source']) => !imageSources.size || imageSources.has(s);
     let failed = 0, inatFailed = false, fDenied = false,
       flickrFailed = false, userFailed = false;
-    const lists = await Promise.all(centers.map(async (c) => {
-      const key = `${c.point[0]},${c.point[1]}|${imageRadius}`;
+    const lists = await Promise.all(centers.map(async (pt) => {
+      const key = `${pt[0]},${pt[1]}|${fetchR}`;
       // iNaturalist, Flickr e fotos de usuários em paralelo com catch próprio —
-      // falha de uma fonte não derruba o ponto.
+      // falha de uma fonte não derruba o centro.
       const cached = !force && inatCache.get(key);
-      const inatP = cached
-        ? Promise.resolve(cached)
-        : searchInatPhotos(c.point, imageRadius)
-            .then(r => { inatCache.set(key, r); return r; })
-            .catch(() => { inatFailed = true; return [] as GeoPhoto[]; });
+      const inatP = !want('inat')
+        ? Promise.resolve([] as GeoPhoto[])
+        : cached
+          ? Promise.resolve(cached)
+          : searchInatPhotos(pt, fetchR)
+              .then(r => { inatCache.set(key, r); return r; })
+              .catch(() => { inatFailed = true; return [] as GeoPhoto[]; });
       const fCached = flickrEnabled && !force ? flickrCache.get(key) : undefined;
-      const flickrP = !flickrEnabled
+      const flickrP = !flickrEnabled || !want('flickr')
         ? Promise.resolve([] as GeoPhoto[])
         : fCached
           ? Promise.resolve(fCached)
-          : searchFlickrPhotos(c.point, imageRadius)
+          : searchFlickrPhotos(pt, fetchR)
               .then(r => { flickrCache.set(key, r); return r; })
               .catch(e => {
                 if (/inválid/.test((e as Error).message)) fDenied = true; else flickrFailed = true;
                 return [] as GeoPhoto[];
               });
       const uCached = !force && userPhotosCache.get(key);
-      const userP = uCached
-        ? Promise.resolve(uCached)
-        : searchUserPhotos(c.point, imageRadius)
-            .then(r => { userPhotosCache.set(key, r); return r; })
-            .catch(() => { userFailed = true; return [] as GeoPhoto[]; });
+      const userP = !want('user')
+        ? Promise.resolve([] as GeoPhoto[])
+        : uCached
+          ? Promise.resolve(uCached)
+          : searchUserPhotos(pt, fetchR)
+              .then(r => { userPhotosCache.set(key, r); return r; })
+              .catch(() => { userFailed = true; return [] as GeoPhoto[]; });
       try {
-        let commons = !force && commonsCache.get(key);
-        if (!commons) {
-          commons = await searchCommonsImages(c.point, imageRadius);
-          commonsCache.set(key, commons);
+        let commons: GeoPhoto[] | undefined;
+        if (want('commons')) {
+          commons = (!force && commonsCache.get(key)) || undefined;
+          if (!commons) {
+            commons = await searchCommonsImages(pt, fetchR, IMAGE_COMMONS_LIMIT);
+            commonsCache.set(key, commons);
+          }
         }
-        return [...commons, ...await inatP, ...await flickrP, ...await userP];
+        return [...(commons ?? []), ...await inatP, ...await flickrP, ...await userP];
       } catch { failed++; return [...await inatP, ...await flickrP, ...await userP]; }
     }));
     if (id !== imagesReq) return;
@@ -587,19 +683,24 @@ export const useStore = create<AppState>((set, get) => ({
     const hidden = get().hiddenImages;
     const merged = lists.flat()
       .filter(p => !seen.has(p.id) && !hidden.has(p.id) && seen.add(p.id));
-    const order = new Map(centers.map((c, i) => [c.id, i]));
-    // Cada foto fica atribuída ao ponto mais próximo dela.
-    const images = merged.map(p => {
+    // O raio pedido é maior que o corredor — só ficam fotos a até imageRadius
+    // metros do traçado.
+    const inside = line
+      ? merged.filter(p => distToLineM(line, p.point) <= imageRadius)
+      : merged;
+    const order = new Map(named.map((c, i) => [c.id, i]));
+    // Cada foto fica atribuída ao ponto nomeado mais próximo dela.
+    const images = inside.map(p => {
       let wpid = '', dist = Infinity;
-      for (const c of centers) {
+      for (const c of named) {
         const d = distance(tpoint(p.point), tpoint(c.point), { units: 'meters' });
         if (d < dist) { dist = d; wpid = c.id; }
       }
-      return { ...p, wpid, dist };
+      return { ...p, wpid, dist: dist === Infinity ? 0 : dist };
     }).sort((a, b) => (order.get(a.wpid) ?? 0) - (order.get(b.wpid) ?? 0) || a.dist - b.dist);
     set({ images, imagesLoading: false,
       imagesError: [
-        failed === centers.length
+        want('commons') && failed === centers.length
           ? 'Não foi possível consultar o Wikimedia Commons.'
           : failed ? `Sem resposta para ${failed} ${failed === 1 ? 'ponto' : 'pontos'}.` : null,
         inatFailed ? 'iNaturalist sem resposta.' : null,
@@ -846,8 +947,6 @@ export const useStore = create<AppState>((set, get) => ({
       images: null,
       imagesLoading: false,
       imagesError: null,
-      imageWaypointId: null,
-      imageSource: null,
       readOnly: false,
       expedition: null,
       offlineHydro: null,
@@ -883,8 +982,7 @@ export const useStore = create<AppState>((set, get) => ({
       images: null,
       imagesLoading: false,
       imagesError: null,
-      imageWaypointId: null,
-      imageSource: null,
+      ...imageFiltersState(exp.imageFilters),
       readOnly: !editable,
       expedition: {
         id: exp.id,
@@ -924,14 +1022,42 @@ useStore.subscribe((state, prev) => {
   }
 });
 
-// As fotos pertencem aos pontos (marcadores + put-in/take-out): qualquer um
-// alterado com o painel de imagens aberto dispara nova busca (o cache por
-// coordenada+raio torna os pontos intactos grátis).
+// As fotos pertencem à rota e aos pontos (marcadores + put-in/take-out):
+// qualquer um alterado com o painel de imagens aberto dispara nova busca (o
+// cache por coordenada+raio torna os centros intactos grátis).
 useStore.subscribe((state, prev) => {
   if (state.chartMode !== 'images' || !state.chartOpen) return;
   if (state.waypoints !== prev.waypoints || state.putIn !== prev.putIn ||
-      state.takeOut !== prev.takeOut || state.imageRadius !== prev.imageRadius) {
+      state.takeOut !== prev.takeOut || state.imageRadius !== prev.imageRadius ||
+      state.route !== prev.route || state.imageSources !== prev.imageSources) {
     void state.fetchImages();
+  }
+});
+
+// Filtro de pontos: ids que deixam de existir (marcador excluído, outra rota)
+// são podados — seleção vazia significa "todos".
+useStore.subscribe((state, prev) => {
+  if (!state.imagePoints.size ||
+      (state.waypoints === prev.waypoints && state.putIn === prev.putIn &&
+       state.takeOut === prev.takeOut)) return;
+  const valid = namedPointIds(state);
+  if ([...state.imagePoints].every(id => valid.has(id))) return;
+  useStore.setState({
+    imagePoints: new Set([...state.imagePoints].filter(id => valid.has(id))),
+  });
+});
+
+// Filtros do painel de imagens persistem no navegador e vão para o doc da
+// expedição no salvamento da rota (RouteManager).
+useStore.subscribe((state, prev) => {
+  const { imagePoints, imageSources, imageRadius } = state;
+  if (imagePoints === prev.imagePoints && imageSources === prev.imageSources &&
+      imageRadius === prev.imageRadius) return;
+  try {
+    localStorage.setItem(IMG_FILTER_KEY, JSON.stringify({
+      p: [...imagePoints], s: [...imageSources], r: imageRadius }));
+  } catch {
+    // Keep the controls usable when browser storage is blocked or full.
   }
 });
 

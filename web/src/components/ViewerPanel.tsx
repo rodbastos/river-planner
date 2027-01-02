@@ -68,7 +68,7 @@ export default function ViewerPanel() {
     setBusy(true);
     setError('');
     try {
-      const { profile, waypoints, putIn, takeOut } = st();
+      const { profile, waypoints, putIn, takeOut, imagePoints, imageSources, imageRadius } = st();
       const id = await duplicateExpedition(user.uid, {
         name: expedition.name,
         route: route.line,
@@ -77,6 +77,9 @@ export default function ViewerPanel() {
         metrics: metrics ?? null,
         profile,
         waypoints,
+        imageFilters: {
+          points: [...imagePoints], sources: [...imageSources], radius: imageRadius,
+        },
       });
       navigate(`/e/${id}`);
     } catch (e) {

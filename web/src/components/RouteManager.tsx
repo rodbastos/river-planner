@@ -143,12 +143,15 @@ export default function RouteManager({ children }: { children: ReactNode }) {
     setLibrary(false);
     const firstSave = !saved;
     try {
-      const { profile, waypoints } = useStore.getState();
+      const { profile, waypoints, imagePoints, imageSources, imageRadius } = useStore.getState();
       const metrics = profile && metricsFor(route.line, 0, route.lengthKm,
         profile.smooth[0], profile.smooth[profile.smooth.length - 1]);
       const id = await saveExpedition(uid, {
         name: label, route: route.line, routeSource: route.source, putIn, takeOut, profile, metrics,
         waypoints,
+        imageFilters: {
+          points: [...imagePoints], sources: [...imageSources], radius: imageRadius,
+        },
       }, saved?.id);
       setSaved({ id, ownerId: uid, name: label, route, putIn, takeOut, waypoints, sampleStepM });
       useStore.setState({ expedition: { id, mine: true, name: label, updatedAtMs: Date.now() } });
@@ -229,14 +232,12 @@ export default function RouteManager({ children }: { children: ReactNode }) {
           <p>Importe um arquivo ou trace a rota pelos pontos abaixo para salvar.</p>
         </>}
         {route && <>
-          <div className="route-actions">
+          <div className="route-actions grid">
             <button className="primary" disabled={!label || !!accountHint || !!busy || !!routing || !!clean || !hasProfile}
               title={!hasProfile ? 'Calcule o perfil de elevação para salvar' : undefined}
               onClick={save}>{clean ? <Check /> : <Save />}
               {busy === 'saving' ? 'Salvando…' : clean ? 'Salva' : 'Salvar'}
             </button>
-            {saved && <button className="icon" title="Excluir expedição salva" aria-label="Excluir expedição salva"
-              disabled={!ownRoute || !!busy || !!routing} onClick={() => void remove(saved)}><Trash2 /></button>}
             {saved && ownRoute && <button className="btn" title="Duplicar — criar uma cópia sua, independente"
               disabled={!!busy || !hasProfile} onClick={async () => {
                 if (busy) return;
@@ -248,9 +249,13 @@ export default function RouteManager({ children }: { children: ReactNode }) {
                   const { duplicateExpedition } = await import('../lib/expeditions');
                   const metrics = metricsFor(route.line, 0, route.lengthKm,
                     profile.smooth[0], profile.smooth[profile.smooth.length - 1]);
+                  const { imagePoints, imageSources, imageRadius } = useStore.getState();
                   const id = await duplicateExpedition(uid, {
                     name: `${label} (cópia)`, route: route.line, routeSource: route.source,
                     putIn, takeOut, metrics, profile, waypoints,
+                    imageFilters: {
+                      points: [...imagePoints], sources: [...imageSources], radius: imageRadius,
+                    },
                   });
                   navigate(`/e/${id}`);
                 } catch (e) {
@@ -268,6 +273,8 @@ export default function RouteManager({ children }: { children: ReactNode }) {
               const name = label || 'Rota';
               downloadText(`${name.replace(/\s+/g, '-')}.kml`, exportKml({ name, line: route.line, putIn, takeOut, waypoints }));
             }}><Download />KML</button>
+            {saved && <button className="icon" title="Excluir expedição salva" aria-label="Excluir expedição salva"
+              disabled={!ownRoute || !!busy || !!routing} onClick={() => void remove(saved)}><Trash2 /></button>}
           </div>
           <p role="status">{accountHint || (!hasProfile
             ? (profileLoading ? 'Calculando o perfil de elevação…'
@@ -317,7 +324,7 @@ function OfflineButton({ uid, id }: { uid: string; id: string }) {
       setPkg(await downloadPackage(uid, id, {
         profile,
         onProgress: (phase, done, total) => setProgress(
-          phase === 'imagens' ? `imagens ${done}/${total}` : 'hidrografia…'),
+          phase === 'imagens' ? `Imagens ${done}/${total}` : 'Hidrografia…'),
       }));
     } catch (e) {
       setFail(e instanceof Error ? e.message : 'Falha no download.');
@@ -335,15 +342,16 @@ function OfflineButton({ uid, id }: { uid: string; id: string }) {
       onClick={() => void download()}>
       <HardDriveDownload />Baixar p/ offline</button>}
     {state === 'downloading' && <button className="btn" disabled>
-      <HardDriveDownload />Baixando {progress}</button>}
+      <HardDriveDownload />{progress || 'Baixando…'}</button>}
     {state === 'ready' && <>
-      <span role="status" className="offline-ok"><Check />Disponível offline</span>
+      <span role="status" className="offline-ok" title="Cópia baixada — abre sem internet"><Check />Offline</span>
       <button className="icon" title="Remover cópia local" aria-label="Remover cópia local"
         disabled={busy === 'del'} onClick={() => void remove()}><Trash2 /></button>
     </>}
     {state === 'update' && <>
-      <button className="btn" onClick={() => void download()}>
-        <RefreshCw />Atualização disponível</button>
+      <button className="btn" title="Atualização disponível — baixar a versão mais recente"
+        onClick={() => void download()}>
+        <RefreshCw />Atualizar</button>
       <button className="icon" title="Remover cópia local" aria-label="Remover cópia local"
         disabled={busy === 'del'} onClick={() => void remove()}><Trash2 /></button>
     </>}

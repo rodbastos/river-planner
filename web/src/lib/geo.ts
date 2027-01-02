@@ -108,6 +108,27 @@ export function hoverDistance(line: Feature<LineString>, index: number, pos: Lon
 export const straightKm = (a: LonLat, b: LonLat) =>
   distance(point(a), point(b), { units: 'kilometers' });
 
+/** Menor distância (m) do ponto ao traçado — equiretangular por segmento. */
+export function distToLineM(line: Feature<LineString>, pt: LonLat) {
+  const c = line.geometry.coordinates as LonLat[];
+  if (!c.length) return Infinity;
+  const kx = 111320 * Math.cos((pt[1] * Math.PI) / 180);
+  const px = pt[0] * kx, py = pt[1] * 110574;
+  let best = Infinity;
+  for (let i = 0; i < c.length; i++) {
+    const ax = c[i][0] * kx, ay = c[i][1] * 110574;
+    const j = Math.min(i + 1, c.length - 1);
+    const dx = c[j][0] * kx - ax, dy = c[j][1] * 110574 - ay;
+    const t = dx || dy
+      ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+      : 0;
+    const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
+    const d2 = ex * ex + ey * ey;
+    if (d2 < best) best = d2;
+  }
+  return Math.sqrt(best);
+}
+
 export const SAMPLE_STEP_M = 30;
 
 /** Fixed centreline stations plus endpoints and the confluence. */

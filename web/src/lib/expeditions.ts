@@ -6,6 +6,16 @@ import type { Feature, LineString } from 'geojson';
 import { auth, db } from './firebase';
 import type { ElevationProfile, RouteMetrics, Waypoint } from '../types';
 
+/** Filtros do painel de imagens, salvos junto com a expedição. */
+export interface ImageFilters {
+  /** Pontos selecionados no filtro (vazio = todos). */
+  points?: string[];
+  /** Fontes selecionadas (vazio = todas). */
+  sources?: string[];
+  /** Raio do corredor de busca ao longo do traçado, em metros. */
+  radius?: number;
+}
+
 /**
  * Firestore does not support nested arrays, so GeoJSON coordinates
  * and profile arrays are stored as JSON strings.
@@ -20,6 +30,8 @@ export interface ExpeditionDoc {
   takeOut: [number, number] | null;
   waypoints?: Waypoint[];
   metrics: RouteMetrics | null;
+  /** Filtros do módulo de imagens no momento do salvamento. */
+  imageFilters?: ImageFilters | null;
   routeJson: string;
   profileJson?: string | null;
   /** `true` a partir do primeiro salvamento no beta: o link /e/{id} abre
@@ -51,7 +63,7 @@ export function deserializeExpedition(
 
 export async function saveExpedition(
   ownerId: string,
-  data: Pick<Expedition, 'name' | 'route' | 'routeSource' | 'putIn' | 'takeOut' | 'metrics' | 'profile' | 'waypoints'>,
+  data: Pick<Expedition, 'name' | 'route' | 'routeSource' | 'putIn' | 'takeOut' | 'metrics' | 'profile' | 'waypoints' | 'imageFilters'>,
   id?: string
 ) {
   if (!db) throw new Error('Firestore não configurado.');
@@ -64,6 +76,7 @@ export async function saveExpedition(
   const payload = {
     ...fields,
     // O Firestore rejeita `undefined` — remove chaves opcionais ausentes.
+    imageFilters: fields.imageFilters ?? null,
     waypoints: fields.waypoints.map(w =>
       Object.fromEntries(Object.entries(w).filter(([, v]) => v !== undefined)) as Waypoint),
     routeJson: JSON.stringify(route),
@@ -124,7 +137,7 @@ export async function fetchSharedExpedition(id: string): Promise<SharedExpeditio
 /** Cria uma cópia independente na conta atual e devolve o novo id. */
 export async function duplicateExpedition(
   ownerId: string,
-  src: Pick<Expedition, 'name' | 'route' | 'routeSource' | 'putIn' | 'takeOut' | 'metrics' | 'profile' | 'waypoints'>,
+  src: Pick<Expedition, 'name' | 'route' | 'routeSource' | 'putIn' | 'takeOut' | 'metrics' | 'profile' | 'waypoints' | 'imageFilters'>,
 ): Promise<string> {
   return saveExpedition(ownerId, {
     name: src.name,
@@ -134,6 +147,7 @@ export async function duplicateExpedition(
     takeOut: src.takeOut,
     metrics: src.metrics,
     profile: src.profile,
+    imageFilters: src.imageFilters ?? null,
     waypoints: src.waypoints.map(w => ({ ...w, id: crypto.randomUUID() })),
   });
 }

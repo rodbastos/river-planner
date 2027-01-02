@@ -156,7 +156,7 @@ Firestore/Storage.
   dir) e chuva mm/h em barras invertidas no topo (3º eixo); arraste no gráfico dá zoom no
   período (dataZoomSelect + `inside` na roda) e um botão restaura o período inteiro.
   Períodos: 7/14/30 dias e 12 meses (padrão).
-- **Imagens**: modo `images` do painel inferior (botão na TopBar, visível com pontos na rota) →
+- **Imagens**: modo `images` do painel inferior (botão na TopBar, visível com rota ou pontos) →
   `lib/commons.ts/searchCommonsImages` consulta o MediaWiki Action API do Wikimedia Commons
   (`generator=geosearch`, ns 6, `iiprop=url|mime|extmetadata`, `origin=*` para CORS; raio máx. 10 km),
   `lib/flickr.ts/searchFlickrPhotos` busca fotos no `flickr.photos.search` (REST
@@ -170,17 +170,27 @@ Firestore/Storage.
   `per_page` 200, `locale=pt-BR` para nome comum do táxon; thumb/full trocam `/square.` por
   `/medium.` 500 px e `/large.` 1024 px na URL da foto; API pública sem chave).
   Itens são `GeoPhoto` (`source`/`id`
-  string: `commons:<pageid>`, `inat:<obsid>` ou `flickr:<photoid>`). Centros de busca: put-in (`wpid 'putin'`),
-  marcadores e take-out (`'takeout'`). Resultados ficam em
-  `images` na store (lista plana, dedupe por `pageId`; cada foto ganha `wpid`/`dist` do ponto mais
+  string: `commons:<pageid>`, `inat:<obsid>` ou `flickr:<photoid>`). **Centros de busca são
+  amostrados ao longo do traçado** (com rota): espaçamento ~10 km cobre o corredor de
+  `imageRadius` (default 500 m) com círculos de raio maior (`hypot(step/2, radius)+250 m`,
+  teto 10 km = cap Commons/iNat; máx. 60 centros) e as fotos retornadas são filtradas por
+  `geo.ts/distToLineM` ≤ `imageRadius` — só ficam as do corredor. Sem rota, os centros são os
+  pontos nomeados (put-in `wpid 'putin'`, marcadores, take-out `'takeout'`) com o raio do seletor.
+  Resultados ficam em
+  `images` na store (lista plana, dedupe por `pageId`; cada foto ganha `wpid`/`dist` do ponto nomeado mais
   próximo; caches separados em memória: Commons, iNaturalist, Flickr e fotos de usuários por
-  coordenada+raio do seletor); ponto/raio alterado com o painel aberto refaz a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
-  única ordenada por ponto+distância, com badge colorido do ponto em cada card, filtro por
-  ponto, fonte (`imageSource` na store — também filtra os pontos do source `photos` no mapa)
-  e raio (500 m–10 km), lightbox com "Ver no mapa"/link pro Commons e botão que cria um
+  coordenada+raio da busca); rota/ponto/raio/fontes alterados com o painel aberto refazem a busca. O painel (`ImagesPanel.tsx`) mostra todas as fotos numa grade
+  única ordenada por ponto+distância, com badge colorido do ponto em cada card, **filtros
+  multi-select** de pontos e de fontes (`FilterSelect` — dropdowns com switches; `imagePoints`/`imageSources`
+  na store, sets vazias = todos/todas; ids de pontos inexistentes são podados num subscribe) —
+  fontes desmarcadas nem são consultadas, e os filtros persistem em
+  `river-planner:image-filters:v1` (localStorage) e no campo `imageFilters` do doc `expeditions`
+  (salvo no `saveExpedition`, devolvido sanitizado por `expedition_get`, aplicado no `loadDoc`)
+  — e raio (500 m–10 km, `IMAGE_RADII`), lightbox com "Ver no mapa"/link pro Commons e botão que cria um
   marcador comum na coordenada da foto (nota=título, obs=data/autor/licença/URL). O X em cada card
   oculta a foto (`hiddenImages` na store, persistido em `river-planner:hidden-images:v1`).
-  As posições das fotos vão para o source `photos` no mapa (popup com thumbnail) — exceto as
+  As posições das fotos vão para o source `photos` no mapa (ícone SDF de câmera
+  `wp-photo`, lilás `#c4b5fd`; popup com thumbnail) — exceto as
   ligadas a um marcador (`wpid` a <15 m do ponto), que só aparecem como thumbnails no popup do
   marcador (dedupe). O lightbox é global (`photoView` na store, `PhotoLightbox` montado no App):
   abre pelo grid do painel ou pelo clique no thumbnail do popup do marcador; sem o painel aberto
@@ -214,7 +224,9 @@ Firestore/Storage.
   `registerMarkerIcons` no MapView)
   tingidas por `icon-color` com a cor do marcador — layer `pointicons` substitui o círculo nas
   features com `icon` (hit-test consulta as duas layers). Seletor `MarkerIconPicker` no detalhe do
-  painel e no popup.
+  painel e no popup. Ícones só de mapa ficam em `MAP_ONLY_ICONS`/`MAP_ICONS` (registrados pelo mesmo
+  `registerMarkerIcons`, fora do seletor): hoje só `photo` (Camera do lucide), usado pela layer
+  `photos`.
 - **Sessão**: `localStorage` guarda a visão do mapa (`river-planner:view:v1`, gravada no `moveend`)
   e a rota em edição (`river-planner:session:v1` — rota, otherLines, comparison, pontos, perfil,
   marcadores, nome e vínculo com expedição salva). Ambas são restauradas na abertura: a visão vence o `frame` inicial

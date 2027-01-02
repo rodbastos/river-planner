@@ -254,6 +254,27 @@ def _clean_json(raw, limit=2_500_000):
     return raw if isinstance(raw, str) and len(raw) <= limit else None
 
 
+def _clean_image_filters(raw):
+    """Filtros do módulo de imagens: listas de ids e o raio em metros."""
+    if not isinstance(raw, dict):
+        return None
+
+    def str_list(key, allowed=None):
+        v = raw.get(key)
+        if not isinstance(v, list):
+            return []
+        return [x[:64] for x in v[:600] if isinstance(x, str)
+                and (allowed is None or x in allowed)]
+
+    radius = raw.get("radius")
+    return {
+        "points": str_list("points"),
+        "sources": str_list("sources", {"commons", "inat", "flickr", "user"}),
+        "radius": radius if isinstance(radius, (int, float))
+                  and 100 <= radius <= 20000 else None,
+    }
+
+
 @https_fn.on_request(timeout_sec=60)
 def expedition_get(req: https_fn.Request) -> https_fn.Response:
     headers = {"Access-Control-Allow-Origin": "*",
@@ -302,6 +323,7 @@ def expedition_get(req: https_fn.Request) -> https_fn.Response:
         "putIn": data.get("putIn") if isinstance(data.get("putIn"), list) else None,
         "takeOut": data.get("takeOut") if isinstance(data.get("takeOut"), list) else None,
         "waypoints": _clean_waypoints(data.get("waypoints")),
+        "imageFilters": _clean_image_filters(data.get("imageFilters")),
         "metrics": metrics if isinstance(metrics, dict) else None,
         "routeJson": _clean_json(data.get("routeJson")),
         "profileJson": _clean_json(data.get("profileJson")),
