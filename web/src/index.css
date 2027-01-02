@@ -311,8 +311,8 @@ a.btn { display: inline-flex; align-items: center; gap: 9px; text-decoration: no
 }
 @media (max-width: 760px) {
   header { padding: 0 8px; min-height: 56px; gap: 4px; }
-  .brand { width: auto; padding: 0; gap: 3px; }
-  .brand span { font-size: 16px; }
+  header .brand { width: auto; padding: 0; gap: 3px; }
+  header .brand span { font-size: 16px; }
   .workspace { flex-direction: column-reverse; }
   .sidebar { height: min(46dvh, 380px); width: 100%; z-index: 3; box-shadow: var(--shadow); }
   .workspace > div:last-child { min-height: 0; }
