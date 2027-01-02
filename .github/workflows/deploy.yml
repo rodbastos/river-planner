@@ -120,3 +120,10 @@ jobs:
         run: firebase deploy --project "$FIREBASE_PROJECT" --only hosting,functions,firestore
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json
+
+      # Cada versão retida do Hosting guarda uma cópia integral do dist (~930 MB
+      # de tiles) e a métrica de armazenamento não deduplica entre versões.
+      - name: Prune old hosting versions
+        run: node tools/hosting-cleanup.mjs "$FIREBASE_PROJECT" 2
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json

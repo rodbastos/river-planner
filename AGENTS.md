@@ -56,7 +56,13 @@ aborta se `VITE_FIREBASE_PROJECT_ID` != `FIREBASE_PROJECT` (proteção contra se
 environment cair no fallback do repo). **O target `storage` fica fora do CI**: a SA
 `github-actions@…` não tem `firebasestorage.defaultBucket.get` — `storage.rules` muda
 raramente e é deployado manualmente (`firebase deploy --only storage`; alternativa:
-dar `roles/firebasestorage.admin` à SA e voltar o target).
+dar `roles/firebasestorage.admin` à SA e voltar o target). Após o deploy, o step
+"Prune old hosting versions" roda `tools/hosting-cleanup.mjs` (REST API, sem deps — auth pela
+SA ou `GOOGLE_ACCESS_TOKEN`): cada versão retida do Hosting guarda cópia integral do dist
+(~930 MB de tiles BHO6+OSM) e a métrica de armazenamento **não deduplica** entre versões, então
+cada deploy soma ~1 GB; o script mantém só as 2 mais recentes + a live. Deploys locais
+frequentes pedem rodar à mão: `GOOGLE_ACCESS_TOKEN=$(gcloud auth print-access-token) node
+tools/hosting-cleanup.mjs <projeto> 2`.
 
 Secrets: `FIREBASE_SERVICE_ACCOUNT` de prod = JSON da SA `github-actions@ygarapp.iam.
 gserviceaccount.com` (mesmas 6 roles da SA homônima do river-planner); o de repo continua sendo
