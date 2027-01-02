@@ -219,6 +219,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   const [layers, setLayers] = useState(false);
   const rivers = useStore(s => s.rivers);
   const [layerStatus, setLayerStatus] = useState('');
+  const [layerError, setLayerError] = useState('');
   const online = useOnline();
   const [offlineTip, setOfflineTip] = useState(false);
   const coords = useRef<HTMLSpanElement>(null);
@@ -649,7 +650,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
   useEffect(() => {
     let serial = 0;
     let ctrl: AbortController | undefined;
-    const refresh = async () => {
+    let retry = 0;
+    const refresh = async (attempt = 0) => {
       const id = ++serial;
       ctrl?.abort();
       const st = useStore.getState();
@@ -662,12 +664,22 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         if (id !== serial) return;
         st.addBridges(found);
         setLayerStatus('');
+        setLayerError('');
       } catch {
-        if (id === serial) setLayerStatus('OpenStreetMap indisponível');
+        if (id !== serial) return;
+        // Mirrors públicos respondem "too busy" sob carga — uma nova
+        // tentativa em ~20 s recupera a maioria das falhas transitórias.
+        if (!attempt) {
+          setLayerStatus('OSM ocupado — nova tentativa em instantes…');
+          retry = window.setTimeout(() => void refresh(1), 20_000);
+        } else {
+          setLayerStatus('');
+          setLayerError('OpenStreetMap indisponível — pontes não foram detectadas.');
+        }
       }
     };
     void refresh();
-    return () => { serial++; ctrl?.abort(); };
+    return () => { serial++; ctrl?.abort(); window.clearTimeout(retry); };
   }, [route]);
 
   useEffect(() => {
@@ -766,6 +778,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         Sem internet — telemetria ao vivo, fotos novas e recálculos remotos
         ficam indisponíveis até a conexão voltar.</p>}
     </span>}
+    {layerError && <button className="toast upper" onClick={() => setLayerError('')}>
+      {layerError}<X /></button>}
     {picking && <button className="toast" onClick={() => useStore.setState({ picking: null })}>
       {picking === 'waypoint' ? 'Toque no mapa para adicionar marcadores' :
         `Toque no mapa para marcar o ${picking === 'putIn' ? 'put-in' : 'take-out'}`}<X /></button>}

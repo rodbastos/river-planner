@@ -17,7 +17,14 @@ export interface Poi {
 
 type Row = [number, string, number, number, [number, number][]];
 const root = '/osm/v1/';
-const servers = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+const servers = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+];
+// Rotação com memória: cada busca começa pelo último mirror que respondeu —
+// um endpoint morto não custa o timeout de 8 s em toda chamada.
+let nextServer = 0;
 const tiles = new Map<string, Row[]>();
 const maxAge = 7 * 24 * 60 * 60 * 1000;
 
@@ -99,7 +106,9 @@ async function overpass(query: string, signal: AbortSignal, refresh = false): Pr
     const hit = !refresh && await cache.match(key);
     if (hit && Date.now() - Number(hit.headers.get('cached-at')) < maxAge) return await hit.json();
   } catch { /* Private browsing can disable Cache Storage. */ }
-  for (const url of servers) {
+  for (let i = 0; i < servers.length; i++) {
+    const idx = (nextServer + i) % servers.length;
+    const url = servers[idx];
     try {
       const result = await timed(signal, 8000, async signal => {
         const res = params.toString().length < 6000
@@ -109,6 +118,7 @@ async function overpass(query: string, signal: AbortSignal, refresh = false): Pr
         return res.json();
       });
       if (!Array.isArray(result.elements) || result.remark) continue;
+      nextServer = idx;
       if (cache && result.elements.length) {
         try {
           const keys = await cache.keys();

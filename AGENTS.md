@@ -79,7 +79,8 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   Os sources `slope`, `selection` e `upstream` usam `tolerance: 0` — o geojson-vt descarta do tile
   LineStrings menores que ~29 km/2^z, e as fatias da rota (dezenas de metros) sumiam em zoom aberto.
 - **Pontes e nomes OSM**: `lib/osm.ts` ganhou o fetcher `overpass` compartilhado (Cache Storage
-  por query, 2 endpoints, timeout 8 s) usado por `onlineWays` (hidrografia do refine), `onlineBridges`
+  por query, mirrors Overpass em rotação — cada busca parte do último que respondeu,
+  timeout 8 s por mirror) usado por `onlineWays` (hidrografia do refine), `onlineBridges`
   (`way["bridge"]`) e `nearbyNamed` (`nwr["name"](around:100)` → `out center`). `corridorBoxes`
   (caixas ~1,1 km ao longo da rota, máx. ~22 km) saiu de `refineNewRoute` e é reusado pelas pontes.
   Detecção automática ao carregar a rota (sem toggle — pontes são marcadores) →
@@ -87,7 +88,8 @@ variable de mesmo nome). Para reempacotar os tiles quando a base mudar:
   intersecta cada bridge way com a rota segmento a segmento (dedupe 30 m, prefere way nomeada,
   fallback "Ponte") e `store.addBridges` **converte travessias em marcadores comuns**
   (`origin: 'bridge'`, `ref` = `w<wayid>` — dedupe entre buscas; pula refs ocultadas ou
-  marcador existente a <30 m). Excluir um marcador de pente grava o `ref` em `hiddenBridges`
+  marcador existente a <30 m; falha na busca dispara uma retentativa em ~20 s e, persistindo,
+  um toast dispensável no mapa). Excluir um marcador de pente grava o `ref` em `hiddenBridges`
   (`river-planner:hidden-bridges:v1`) → não volta no rescan. No detalhe do marcador, o botão
   "Nomes · OSM" chama `nearbyNamed` a 100 m e mostra chips clicáveis que preenchem o `note`
   (auto-preenche com o mais próximo se vazio). Popups de marcador (inclusive pontes) são
