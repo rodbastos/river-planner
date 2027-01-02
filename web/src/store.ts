@@ -278,7 +278,7 @@ interface AppState extends ReturnType<typeof loadLayers> {
   setRoute: (r: RouteData | null) => void;
   setPutIn: (v: LonLat | null) => void;
   setTakeOut: (v: LonLat | null) => void;
-  addWaypoint: (point: LonLat, init?: { note?: string; obs?: string; color?: string }) => void;
+  addWaypoint: (point: LonLat, init?: { note?: string; obs?: string; color?: string; icon?: Waypoint['icon'] }) => void;
   /** Converte travessias detectadas em marcadores (`origin: 'bridge'`), pulando
    *  refs já existentes, ocultadas ou muito próximas de marcadores do usuário. */
   addBridges: (crossings: BridgeCrossing[]) => void;
@@ -505,7 +505,8 @@ export const useStore = create<AppState>((set, get) => ({
     set({
     waypoints: [...get().waypoints, { id: crypto.randomUUID(), point,
       note: init?.note ?? '', color: init?.color ?? WAYPOINT_DEFAULT_COLOR,
-      ...(init?.obs ? { obs: init.obs } : {}) }],
+      ...(init?.obs ? { obs: init.obs } : {}),
+      ...(init?.icon ? { icon: init.icon } : {}) }],
     });
   },
   hideImage: (id) => {
@@ -526,7 +527,8 @@ export const useStore = create<AppState>((set, get) => ({
       s.waypoints.some(w => straightKm(w.point, c.point) < 0.03);
     const add = crossings.filter(c => !blocked(c)).map(c => ({
       id: crypto.randomUUID(), point: c.point, note: c.name,
-      color: WAYPOINT_DEFAULT_COLOR, origin: 'bridge' as const, ref: c.id }));
+      color: WAYPOINT_DEFAULT_COLOR, icon: 'bridge' as const,
+      origin: 'bridge' as const, ref: c.id }));
     return add.length ? { waypoints: [...s.waypoints, ...add] } : {};
   }),
   updateWaypoint: (id, patch) => {

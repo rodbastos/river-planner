@@ -5,6 +5,7 @@ import { parseCoordinates } from '../lib/geoparse';
 import { markerKm } from '../lib/markerKm';
 import { nearbyNamed, type Poi } from '../lib/osm';
 import { searchUserPhotos } from '../lib/userphotos';
+import MarkerIconPicker from './MarkerIconPicker';
 import { MARKER_COLORS, WAYPOINT_DEFAULT_COLOR, type GeoPhoto, type LonLat, type Waypoint } from '../types';
 
 export const gmapsUrl = (p: LonLat) =>
@@ -36,6 +37,7 @@ export default function WaypointPopup({ wpid, close }: { wpid: string; close: ()
   const [upload, setUpload] = useState<'loading' | 'ok' | 'error' | null>(null);
   const [photos, setPhotos] = useState<GeoPhoto[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
   const st = useStore.getState;
   const coordKey = w?.point.join();
 
@@ -80,7 +82,7 @@ export default function WaypointPopup({ wpid, close }: { wpid: string; close: ()
         onClick={() => st().updateWaypoint(w.id, {
           color: MARKER_COLORS[(MARKER_COLORS.indexOf(color) + 1) % MARKER_COLORS.length],
         })} />
-      <input className="marker-name" value={w.note} placeholder="Marcador" disabled={readOnly}
+      <input ref={nameInput} className="marker-name" value={w.note} placeholder="Marcador" disabled={readOnly}
         onChange={e => st().updateWaypoint(w.id, { note: e.target.value })} />
       {km != null && <span className="marker-km">
         {km.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km</span>}
@@ -112,6 +114,8 @@ export default function WaypointPopup({ wpid, close }: { wpid: string; close: ()
           style={{ background: c }} title={c} aria-pressed={c === color}
           onClick={() => st().updateWaypoint(w.id, { color: c })} />)}
       </div>
+      <MarkerIconPicker w={w} nameRef={nameInput}
+        onPick={patch => st().updateWaypoint(w.id, patch)} />
     </>}
     <div className="marker-actions">
       {!readOnly && <>

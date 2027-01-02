@@ -7,6 +7,7 @@ import { useAccess } from '../lib/access';
 import { duplicateExpedition } from '../lib/expeditions';
 import { elevAtKm, metricsFor } from '../lib/geo';
 import { markerKm } from '../lib/markerKm';
+import { MARKER_ICONS, waypointIcon } from '../lib/markerIcons';
 import { useStore } from '../store';
 import type { HydroInfo } from '../lib/hydro';
 
@@ -152,9 +153,12 @@ export default function ViewerPanel() {
         {waypoints.map((w, i) => {
           const km = route ? markerKm(route.line, w.point) : null;
           const open = !!expanded[w.id];
+          const wIcon = waypointIcon(w);
+          const Glyph = wIcon && MARKER_ICONS[wIcon].Icon;
           return <div className="marker" key={w.id}>
             <div className="marker-head">
               <span className="dot" style={{ background: w.color ?? '#f59e0b' }} />
+              {Glyph && <Glyph className="marker-glyph" />}
               <span className="marker-name">{w.note || `Marcador ${i + 1}`}</span>
               {km != null && <span className="marker-km">{fmt(km)} km</span>}
               <button type="button" className="icon" title={open ? 'Ocultar detalhes' : 'Detalhes'}

@@ -8,6 +8,8 @@ import RouteWarning from './RouteWarning';
 import RouteManager from './RouteManager';
 import type { Choice, HydroInfo } from '../lib/hydro';
 import { nearbyNamed, type Poi } from '../lib/osm';
+import { MARKER_ICONS, waypointIcon } from '../lib/markerIcons';
+import MarkerIconPicker from './MarkerIconPicker';
 import { MARKER_COLORS, WAYPOINT_DEFAULT_COLOR, type LonLat, type Waypoint } from '../types';
 
 function fmt(v: number | null | undefined, digits = 1, suffix = ''): string {
@@ -48,6 +50,7 @@ export default function SidePanel() {
   const [uploads, setUploads] = useState<Record<string, 'loading' | 'ok' | 'error'>>({});
   const photoFor = useRef<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const nameInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const info = route?.line.properties?.bho6 as HydroInfo | undefined;
   const turn = info?.upstreamFromKm;
   const st = useStore.getState;
@@ -231,13 +234,17 @@ export default function SidePanel() {
             const open = !!expanded[w.id];
             const color = w.color ?? WAYPOINT_DEFAULT_COLOR;
             const found = pois[w.id];
+            const wIcon = waypointIcon(w);
+            const Glyph = wIcon && MARKER_ICONS[wIcon].Icon;
             return <div className="marker" key={w.id}>
               <div className="marker-head">
                 <button type="button" className="dot" style={{ background: color }} title="Mudar cor"
                   onClick={() => st().updateWaypoint(w.id, {
                     color: MARKER_COLORS[(MARKER_COLORS.indexOf(color) + 1) % MARKER_COLORS.length],
                   })} />
-                <input className="marker-name" value={w.note} placeholder={`Marcador ${i + 1}`}
+                {Glyph && <Glyph className="marker-glyph" />}
+                <input ref={el => { nameInputs.current[w.id] = el; }}
+                  className="marker-name" value={w.note} placeholder={`Marcador ${i + 1}`}
                   onChange={e => st().updateWaypoint(w.id, { note: e.target.value })} />
                 {km != null && <span className="marker-km">{fmt(km)} km</span>}
                 <button type="button" className="icon" title={open ? 'Ocultar detalhes' : 'Detalhes'}
@@ -273,6 +280,8 @@ export default function SidePanel() {
                     style={{ background: c }} title={c} aria-pressed={c === color}
                     onClick={() => st().updateWaypoint(w.id, { color: c })} />)}
                 </div>
+                <MarkerIconPicker w={w} nameRef={{ current: nameInputs.current[w.id] }}
+                  onPick={patch => st().updateWaypoint(w.id, patch)} />
                 <div className="marker-actions">
                   <button type="button" className="btn" onClick={() => {
                     st().flyTo(w.point);

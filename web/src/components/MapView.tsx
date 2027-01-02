@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Crosshair, Expand, Layers, Locate, LocateFixed, LocateOff, MapPin, WifiOff, X, ChevronDown, Type, Waves, ChartNoAxesCombined } from 'lucide-react';
 import maplibregl from 'maplibre-gl';
@@ -10,6 +11,7 @@ import { esriCaptureDate, getProvider, listProviders, offlineProvider } from '..
 import { hoverDistance, pointAtKm, sliceKm, slopeBreaks, slopeFeatures, slopeStretches, SLOPE_BREAKS, SLOPE_COLORS } from '../lib/geo';
 import { hydro } from '../lib/hydro';
 import { searchBridges } from '../lib/bridges';
+import { MARKER_ICONS, markerImageId, waypointIcon } from '../lib/markerIcons';
 import type { LonLat, TelemetryStation, Waypoint } from '../types';
 import WaypointPopup from './WaypointPopup';
 import type { Feature, Point } from 'geojson';
@@ -60,6 +62,34 @@ function frame(map: maplibregl.Map) {
 function riverColor(providerId: string) {
   // Fundo escuro (satélite ou offline) pede rio claro; rasters claros pedem azul.
   return providerId === 'osm' || providerId === 'opentopo' ? '#0065ad' : '#8ee6ff';
+}
+
+// Cor compartilhada pelos círculos (sem ícone) e pelos ícones SDF.
+const pointColor = ['match', ['get', 'role'], 'putin', '#52e2c0', 'takeout', '#ffbc71',
+  ['coalesce', ['get', 'color'], '#f59e0b']] as maplibregl.ExpressionSpecification;
+
+// Cada ícone do lucide é renderizado a SVG, rasterizado em canvas (com margem
+// para o halo) e registrado como imagem SDF — `icon-color` tinge pela cor do
+// marcador, como o círculo fazia.
+async function registerMarkerIcons(map: maplibregl.Map) {
+  const px = 64, pad = 10;
+  await Promise.all(Object.entries(MARKER_ICONS).map(async ([id, { Icon }]) => {
+    const name = markerImageId(id as keyof typeof MARKER_ICONS);
+    if (map.hasImage(name)) return;
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    flushSync(() => root.render(<Icon size={px} color="#fff" strokeWidth={2.6} />));
+    const svg = host.querySelector('svg')!.outerHTML;
+    root.unmount();
+    const img = new Image();
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = px;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(img, pad, pad, px - pad * 2, px - pad * 2);
+    map.addImage(name, ctx.getImageData(0, 0, px, px), { sdf: true, pixelRatio: 2 });
+  }));
 }
 
 function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
@@ -128,15 +158,22 @@ function addAnalysisLayers(map: maplibregl.Map, providerId: string) {
   map.addLayer({ id: 'kmmarkdots', type: 'circle', source: 'kmmarks',
     paint: { 'circle-radius': 3, 'circle-color': '#fff', 'circle-stroke-color': '#0ea5e9', 'circle-stroke-width': 1.5 } });
   map.addLayer({ id: 'points', type: 'circle', source: 'points',
+    // Pontos com ícone são desenhados pela 'pointicons' — o círculo fica só
+    // para marcadores sem ícone escolhido.
+    filter: ['!', ['has', 'icon']],
     paint: {
       'circle-radius': 7, 'circle-stroke-width': 2, 'circle-stroke-color': '#fff',
-      'circle-color': ['match', ['get', 'role'], 'putin', '#52e2c0', 'takeout', '#ffbc71',
-        ['coalesce', ['get', 'color'], '#f59e0b']],
+      'circle-color': pointColor,
     } });
+  map.addLayer({ id: 'pointicons', type: 'symbol', source: 'points',
+    filter: ['has', 'icon'],
+    layout: { 'icon-image': ['get', 'icon'], 'icon-size': 1,
+      'icon-allow-overlap': true, 'icon-ignore-placement': true },
+    paint: { 'icon-color': pointColor, 'icon-halo-color': '#102733', 'icon-halo-width': 1.4 } });
   map.addLayer({ id: 'pointlabels', type: 'symbol', source: 'points',
     layout: { 'text-field': ['get', 'label'], 'text-size': 12, 'text-max-width': 9,
       'text-font': ['Noto Sans Regular'],
-      'text-offset': [0, -1.2], 'text-anchor': 'bottom' },
+      'text-offset': [0, -1.7], 'text-anchor': 'bottom' },
     paint: { 'text-color': '#fff', 'text-halo-color': '#000', 'text-halo-width': 1.2 } });
   map.addLayer({ id: 'hoverpt', type: 'circle', source: 'hoverpt',
     paint: { 'circle-radius': 6, 'circle-color': '#f472b6',
@@ -315,10 +352,15 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       src('snap')?.setData({ type: 'FeatureCollection', features: choice.flatMap((c, i) =>
         [tpoint(c.point), lineString([i ? st.takeOut! : st.putIn!, c.point])]) });
       const pts = [];
-      if (st.putIn) pts.push(tpoint(st.putIn, { role: 'putin', label: 'Put-in' }));
-      if (st.takeOut) pts.push(tpoint(st.takeOut, { role: 'takeout', label: 'Take-out' }));
-      if (st.markers) st.waypoints.forEach((w, i) =>
-        pts.push(tpoint(w.point, { role: 'waypoint', label: glyphSafe(w.note || `${i + 1}`), wpid: w.id, color: w.color })));
+      if (st.putIn) pts.push(tpoint(st.putIn,
+        { role: 'putin', label: 'Put-in', icon: markerImageId('putin') }));
+      if (st.takeOut) pts.push(tpoint(st.takeOut,
+        { role: 'takeout', label: 'Take-out', icon: markerImageId('takeout') }));
+      if (st.markers) st.waypoints.forEach((w, i) => {
+        const icon = waypointIcon(w);
+        pts.push(tpoint(w.point, { role: 'waypoint', label: glyphSafe(w.note || `${i + 1}`),
+          wpid: w.id, color: w.color, ...(icon ? { icon: markerImageId(icon) } : {}) }));
+      });
       src('points')?.setData(featureCollection(pts));
       src('selection')?.setData(
         st.route && st.selection
@@ -379,6 +421,7 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       (map.getSource('photos') as maplibregl.GeoJSONSource | undefined)?.setData(featureCollection(feats));
     };
     map.on('style.load', () => {
+      void registerMarkerIcons(map);
       addAnalysisLayers(map, lastProvider.current.id);
       applyData();
     });
@@ -410,13 +453,14 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
           s.waypoints !== prev.waypoints) applyImages();
     });
     const waypointAt = (p: maplibregl.PointLike) => {
-      const hit = map.getLayer('points') && map.queryRenderedFeatures(p, { layers: ['points'] })
+      const hit = map.getLayer('points') &&
+        map.queryRenderedFeatures(p, { layers: ['points', 'pointicons'] })
         .find(f => f.properties?.role === 'waypoint');
       return hit && useStore.getState().waypoints.find(x => x.id === hit.properties?.wpid);
     };
     const openWaypointPopup = (w: Waypoint) => {
       const el = document.createElement('div');
-      const pop = new maplibregl.Popup({ closeButton: false, className: 'marker-pop', offset: 14, maxWidth: '300px' })
+      const pop = new maplibregl.Popup({ closeButton: false, className: 'marker-pop', offset: 18, maxWidth: '300px' })
         .setLngLat(w.point).setDOMContent(el).addTo(map);
       const root = createRoot(el);
       root.render(<WaypointPopup wpid={w.id} close={() => pop.remove()} />);
@@ -430,7 +474,14 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
         const point = e.lngLat.wrap().toArray() as LonLat;
         if (target === 'putIn') st.setPutIn(point);
         else if (target === 'takeOut') st.setTakeOut(point);
-        else st.addWaypoint(point);
+        else {
+          st.addWaypoint(point);
+          // Abre o mini-editor no marcador recém-criado — nome, cor e ícone
+          // já na hora. A inserção segue ativa para novos pontos.
+          const ws = useStore.getState().waypoints;
+          const w = ws[ws.length - 1];
+          if (w) openWaypointPopup(w);
+        }
         if (target !== 'waypoint' && window.matchMedia('(max-width: 760px)').matches) st.setSidebarOpen(true);
         return;
       }
@@ -490,7 +541,8 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
       readout(e.lngLat.wrap());
       const st = useStore.getState();
       const overMarker = !st.picking && (
-        (!!map.getLayer('points') && map.queryRenderedFeatures(e.point, { layers: ['points'] })
+        (!!map.getLayer('points') &&
+          map.queryRenderedFeatures(e.point, { layers: ['points', 'pointicons'] })
           .some(f => f.properties?.role === 'waypoint')) ||
         (!!map.getLayer('telemetry') &&
           map.queryRenderedFeatures(e.point, { layers: ['telemetry'] }).length > 0) ||
@@ -524,10 +576,11 @@ export default function MapView({ mapRef }: { mapRef: React.MutableRefObject<map
     let firstResize = true;
     const ro = new ResizeObserver(() => {
       map.resize();
-      // A restored camera wins over framing the restored route on the initial notify.
-      const skipFrame = firstResize && savedView != null;
+      // Só a notificação inicial enquadra a rota restaurada (sem savedView);
+      // resizes seguintes (abrir/fechar painéis, janela) mantêm a visão.
+      if (!firstResize) return;
       firstResize = false;
-      if (!skipFrame && useStore.getState().route) frame(map);
+      if (savedView == null && useStore.getState().route) frame(map);
     });
     ro.observe(ref.current);
     return () => { ro.disconnect(); sub(); map.remove(); mapRef.current = null; };

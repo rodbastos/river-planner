@@ -34,6 +34,10 @@ firebase emulators:start     # auth/functions/firestore locais (set VITE_USE_EMU
 firebase deploy              # hosting + functions + rules
 ```
 
+Verificação: rode `npm run build` (typecheck) após mudanças no `web/`. Testes de
+tela/visuais o usuário faz manualmente — não tente abrir o app no navegador
+(a rota `/app` exige login Google).
+
 ## CI/CD
 
 Dois ambientes: **stage** = projeto `river-planner` (branch `stage`), **prod** = projeto
@@ -209,12 +213,22 @@ dono da chave, invisíveis ao ygarapp) ou numa chave própria.
   só nas próprias) apaga doc + arquivos; status do envio aparece na toolbar
   (`photoImport`).
 - **Seleção de trecho**: brush lineX do ECharts → `selection` em km → destaque no mapa via `lineSliceAlong` + métricas recalculadas.
-- **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
+- **Marcadores**: `waypoints` na store (`{id, point, note, obs?, color?, icon?}` — `note` = rótulo no mapa, `obs` = texto longo). Mira na seção Marcadores ativa `picking:
   'waypoint'` — cada clique no mapa cria um ponto e o modo permanece ativo (X/Esc para sair). Clique
   num marcador abre popup com a nota; lista no painel permite editar nota, expandir para editar
   coordenadas e cor (`updateWaypoint`), localizar (`flyTo`/`mapTarget`) e excluir. Pontos nomeados de
   KML/GPX viram marcadores na importação e saem como Placemarks no export. Persistem na sessão e na
   expedição (`expeditions.waypoints`).
+  **Ícones** (`lib/markerIcons.ts`, conjunto fechado de 7): `putin` (caiaque), `takeout` (bandeira),
+  `bridge` (`TbBuildingBridge2` do react-icons/tb — o `Bridge` do lucide era ilegível pequeno),
+  `rapid` (corredeira), `camp`, `danger`, `support` (apoio/porto). Put-in/take-out e
+  pontes OSM ganham o ícone automaticamente (`icon` ausente + `origin: 'bridge'` → `bridge`);
+  `'none'` força o círculo colorido. No mapa são imagens SDF rasterizadas em runtime a partir do
+  próprio componente de ícone, lucide ou react-icons (createRoot+flushSync → SVG → canvas,
+  `registerMarkerIcons` no MapView)
+  tingidas por `icon-color` com a cor do marcador — layer `pointicons` substitui o círculo nas
+  features com `icon` (hit-test consulta as duas layers). Seletor `MarkerIconPicker` no detalhe do
+  painel e no popup.
 - **Sessão**: `localStorage` guarda a visão do mapa (`river-planner:view:v1`, gravada no `moveend`)
   e a rota em edição (`river-planner:session:v1` — rota, otherLines, comparison, pontos, perfil,
   marcadores, nome e vínculo com expedição salva). Ambas são restauradas na abertura: a visão vence o `frame` inicial

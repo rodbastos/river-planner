@@ -53,6 +53,9 @@ export interface Waypoint {
   obs?: string;
   /** Marker color; falls back to WAYPOINT_DEFAULT_COLOR when absent. */
   color?: string;
+  /** Ícone no mapa (`MarkerIconId`); `'none'` força o círculo colorido mesmo
+   *  em pontes detectadas. Ausente: marcador comum = círculo, ponte = 'bridge'. */
+  icon?: import('./lib/markerIcons').MarkerIconId | 'none';
   /** Origem do marcador: 'bridge' = detectado automaticamente (cruzamento OSM). */
   origin?: 'bridge';
   /** Id estável da travessia OSM (`w<wayid>`) — dedupe entre buscas e

@@ -132,6 +132,15 @@ dl > div:first-child dd { color: var(--river); }
   border-radius: 50%; border: 2px solid transparent;
 }
 .marker-colors .swatch[aria-pressed=true] { border-color: #fff; box-shadow: 0 0 0 2px var(--surface); }
+.marker-glyph { width: 15px; height: 15px; flex: none; color: var(--muted); }
+.marker-icons { display: flex; flex-wrap: wrap; gap: 6px; }
+.marker-icons .mbtn {
+  width: 30px; height: 30px; min-width: 0; min-height: 0; padding: 0;
+  display: grid; place-items: center; color: var(--ink);
+  background: var(--raised); border: 2px solid transparent; border-radius: var(--radius);
+}
+.marker-icons .mbtn svg { width: 17px; height: 17px; }
+.marker-icons .mbtn[aria-pressed=true] { border-color: #fff; box-shadow: 0 0 0 2px var(--surface); }
 .marker-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .marker-actions .btn { flex: 1 1 calc(50% - 4px); font-size: 12px; white-space: nowrap; }
 .marker-pois { display: flex; flex-wrap: wrap; gap: 6px; }
