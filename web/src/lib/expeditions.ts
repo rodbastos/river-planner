@@ -71,7 +71,7 @@ export async function saveExpedition(
   // Um doc salvo sem perfil abre sem elevação e ninguém recalcula — o
   // profileJson é obrigatório.
   if (!profile?.raw?.some(v => v != null)) {
-    throw new Error('Expedição sem perfil de elevação — calcule-o antes de salvar.');
+    throw new Error('Rota sem perfil de elevação — calcule-o antes de salvar.');
   }
   const payload = {
     ...fields,

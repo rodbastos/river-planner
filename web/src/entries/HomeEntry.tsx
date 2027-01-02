@@ -83,15 +83,15 @@ export default function HomeEntry() {
       <p>
         O Ygar.app traça o caminho da sua descida ou subida sobre o mapa dos
         rios, mostra onde a correnteza aperta e guarda corredeiras,
-        acampamentos e pontos de apoio. Depois é só mandar o link para quem
+        paradas e pontos de apoio. Depois é só mandar o link para quem
         vai junto — e levar tudo no bolso, mesmo sem sinal.
       </p>
       <ul className="home-feats">
         <li>Trace o trajeto de embarque a desembarque com poucos toques</li>
         <li>Veja onde o rio corre mais e o nível da água nas estações</li>
-        <li>Marque corredeiras, acampamentos e fotos ao longo do caminho</li>
+        <li>Marque corredeiras, paradas e fotos ao longo do caminho</li>
         <li>Compartilhe por link — cada um vê tudo e leva a própria cópia</li>
-        <li>Baixe a expedição e siga sua posição no mapa mesmo sem internet</li>
+        <li>Baixe a rota e siga sua posição no mapa mesmo sem internet</li>
       </ul>
       {loading ? <p role="status">Verificando sessão…</p> : <>
         <div className="home-actions">
@@ -117,7 +117,7 @@ export default function HomeEntry() {
         {!approved && (standalone
           ? 'A entrada é com sua conta Google. '
           : 'No navegador, a entrada é com sua conta Google. ')}
-        Recebeu o link de uma expedição? Abra direto — dá para ver o mapa e
+        Recebeu o link de uma rota? Abra direto — dá para ver o mapa e
         os pontos sem entrar.
       </p>
     </div>
@@ -125,7 +125,7 @@ export default function HomeEntry() {
       <strong>Ygar.app — Software livre para explorar os rios brasileiros.</strong>
       <span>
         Um projeto sem fins comerciais para planejar, navegar e documentar
-        expedições fluviais, construído por pessoas que amam os rios e
+        viagens fluviais, construído por pessoas que amam os rios e
         acreditam que o conhecimento sobre eles deve ser compartilhado.
       </span>
     </footer>

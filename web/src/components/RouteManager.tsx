@@ -168,7 +168,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
   async function share() {
     if (!saved) return;
     const url = `${location.origin}/e/${saved.id}`;
-    const data = { title: label, text: `Expedição “${label}” no Ygar.app`, url };
+    const data = { title: label, text: `Rota “${label}” no Ygar.app`, url };
     try {
       if (navigator.share) { await navigator.share(data); return; }
       throw 'copy';
@@ -203,10 +203,10 @@ export default function RouteManager({ children }: { children: ReactNode }) {
 
   return <>
     <section className="routes">
-      {!active && <><h2><Route />Minhas expedições</h2><div className="landscape" /></>}
+      {!active && <><h2><Route />Minhas rotas</h2><div className="landscape" /></>}
       <div className="route-actions">
         <button className={active ? 'btn' : 'primary'} disabled={!!busy} onClick={() => start()}>
-          <Plus />Nova expedição
+          <Plus />Nova rota
         </button>
         {active && <button className="btn" disabled={!!busy} aria-expanded={library}
           onClick={() => setLibrary(!library)}><FolderOpen />Abrir</button>}
@@ -214,7 +214,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
       {library && <Library key={uid} uid={uid} reload={reload} busy={!!busy} open={open} remove={item => void remove(item)} />}
       {active && <>
         <label className="name">
-          <input ref={title} aria-label="Nome da expedição" placeholder="Nome da expedição" value={name}
+          <input ref={title} aria-label="Nome da rota" placeholder="Nome da rota" value={name}
             onChange={e => setName(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
           <Pencil />
@@ -264,7 +264,7 @@ export default function RouteManager({ children }: { children: ReactNode }) {
               }}><Copy />Duplicar</button>}
             {saved && <button className="btn" title={dirty
               ? 'Compartilhar — o link abre a última versão salva (há alterações pendentes)'
-              : 'Compartilhar link da expedição'}
+              : 'Compartilhar link da rota'}
               onClick={() => void share()}>
               {copied ? <><Check />Copiado</> : <><Share2 />Compartilhar</>}
             </button>}
@@ -273,13 +273,13 @@ export default function RouteManager({ children }: { children: ReactNode }) {
               const name = label || 'Rota';
               downloadText(`${name.replace(/\s+/g, '-')}.kml`, exportKml({ name, line: route.line, putIn, takeOut, waypoints }));
             }}><Download />KML</button>
-            {saved && <button className="icon" title="Excluir expedição salva" aria-label="Excluir expedição salva"
+            {saved && <button className="icon" title="Excluir rota salva" aria-label="Excluir rota salva"
               disabled={!ownRoute || !!busy || !!routing} onClick={() => void remove(saved)}><Trash2 /></button>}
           </div>
           <p role="status">{accountHint || (!hasProfile
             ? (profileLoading ? 'Calculando o perfil de elevação…'
               : 'Sem perfil de elevação — calcule-o para salvar.')
-            : !label ? 'Dê um nome à expedição para salvar.'
+            : !label ? 'Dê um nome à rota para salvar.'
             : busy === 'saving' ? 'Salvando…' : busy === 'deleting' ? 'Excluindo…'
             : dirty && saved ? 'Alterações não salvas — o link compartilha a última versão salva.'
             : clean ? 'Todas as alterações salvas.' : 'Alterações não salvas.')}</p>
@@ -377,7 +377,7 @@ function Library({ uid, open, remove, reload, busy }: {
     listExpeditions(uid).then(result => {
       if (!active) return;
       setItems(result);
-      setStatus(result.length ? '' : 'Nenhuma expedição salva ainda.');
+      setStatus(result.length ? '' : 'Nenhuma rota salva ainda.');
     }).catch(() => {
       if (active) setStatus('Sem resposta do servidor — só as cópias baixadas abrem.');
     });
@@ -388,8 +388,8 @@ function Library({ uid, open, remove, reload, busy }: {
   const offlineOnly = pkgs.filter(p => !remoteIds.has(p.expId));
 
   return <div className="library">
-    <h2><Bookmark />Expedições salvas</h2>
-    {!uid ? <p>Entre com o Google para abrir e salvar expedições.</p> : status && <p role="status">{status}</p>}
+    <h2><Bookmark />Rotas salvas</h2>
+    {!uid ? <p>Entre com o Google para abrir e salvar rotas.</p> : status && <p role="status">{status}</p>}
     {items.map(item => <div className="library-row" key={item.id}>
       <button className="open" onClick={() => open(item)}>
         <FolderOpen /><span className="truncate">{item.name}</span>

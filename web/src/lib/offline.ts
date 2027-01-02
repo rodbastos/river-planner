@@ -223,7 +223,7 @@ export async function downloadPackage(uid: string, expId: string, opts: {
 } = {}): Promise<OfflinePackage> {
   const exp = opts.current ?? await fetchSharedExpedition(expId);
   if (!exp.route?.geometry?.coordinates?.length) {
-    throw new Error('Expedição sem geometria — pacote inválido.');
+    throw new Error('Rota sem geometria — pacote inválido.');
   }
   if (!exp.profile?.raw?.some(v => v != null) && opts.profile?.raw?.some(v => v != null)) {
     exp.profile = opts.profile;

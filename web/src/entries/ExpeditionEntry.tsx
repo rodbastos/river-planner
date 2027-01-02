@@ -61,13 +61,13 @@ export default function ExpeditionEntry() {
   }, [id]);
 
   if (loading || status === 'loading') {
-    return <main className="home"><p role="status">Abrindo expedição…</p></main>;
+    return <main className="home"><p role="status">Abrindo rota…</p></main>;
   }
   if (status === 'missing') {
     return <main className="home"><div className="home-card">
-      <h1>Expedição não encontrada</h1>
+      <h1>Rota não encontrada</h1>
       <p>O link pode ter sido removido ou digitado errado. Se você baixou esta
-        expedição neste aparelho, entre com a mesma conta para abrir a cópia
+        rota neste aparelho, entre com a mesma conta para abrir a cópia
         offline.</p>
       <Link className="btn" to="/">Ir para a página inicial</Link>
     </div></main>;

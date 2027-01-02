@@ -4,7 +4,7 @@ Implemente no repositório [rodbastos/river-planner](https://github.com/rodbasto
 
 ## 1. O fluxo que precisa funcionar
 
-Rodrigo salva a expedição do Rio Grande e envia o link pelo WhatsApp. Ana abre o link sem conta, explora o mapa, consulta o perfil de elevação e lê os marcadores. Para levar a expedição no celular, Ana entra com uma conta aprovada e toca em **Duplicar**. Ela passa a ser dona de uma cópia independente, ajusta os acampamentos, salva e toca em **Baixar para uso offline**. No rio, abre o Ygara em modo avião, escolhe a cópia baixada e liga o GPS no próprio mapa. A expedição de Rodrigo permanece intacta.
+Rodrigo salva a expedição do Rio Grande e envia o link pelo WhatsApp. Ana abre o link sem conta, explora o mapa, consulta o perfil de elevação e lê os marcadores. Para levar a expedição no celular, Ana entra com uma conta aprovada e toca em **Duplicar**. Ela passa a ser dona de uma cópia independente, ajusta os marcadores, salva e toca em **Baixar para uso offline**. No rio, abre o Ygara em modo avião, escolhe a cópia baixada e liga o GPS no próprio mapa. A expedição de Rodrigo permanece intacta.
 
 **Uma interface de mapa. Três URLs.** A propriedade da expedição determina as ações disponíveis. GPS é um botão. Download é uma ação. Ambos entram nesta entrega.
 

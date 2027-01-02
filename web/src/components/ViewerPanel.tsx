@@ -52,7 +52,7 @@ export default function ViewerPanel() {
   async function share() {
     if (!expedition) return;
     const url = shareUrl(expedition.id);
-    const data = { title: expedition.name, text: `Expedição “${expedition.name}” no Ygar.app`, url };
+    const data = { title: expedition.name, text: `Rota “${expedition.name}” no Ygar.app`, url };
     try {
       if (navigator.share) { await navigator.share(data); return; }
       throw 'copy';
@@ -93,8 +93,8 @@ export default function ViewerPanel() {
 
   return <aside><div className="scroll">
     <section className="routes">
-      <h2><MapPin />{expedition?.name ?? 'Expedição'}</h2>
-      <p>Expedição compartilhada por link — somente leitura.</p>
+      <h2><MapPin />{expedition?.name ?? 'Rota'}</h2>
+      <p>Rota compartilhada por link — somente leitura.</p>
       <div className="route-actions">
         <button className="btn" onClick={() => void share()}>
           {copied ? <><Check />Link copiado</> : <><Share2 />Compartilhar</>}
@@ -111,7 +111,7 @@ export default function ViewerPanel() {
               </button>}
       </div>
       <p className="muted">Duplicar cria uma cópia sua, independente da original — dá para
-        ajustar os acampamentos e baixar para uso offline.</p>
+        ajustar os marcadores e baixar para uso offline.</p>
       {error && <p role="alert">{error}</p>}
       <p><Link2 /> <button className="underline" onClick={() => void share()}>
         {expedition ? shareUrl(expedition.id) : ''}</button></p>
@@ -178,7 +178,7 @@ export default function ViewerPanel() {
           </div>;
         })}
       </div>
-      {!waypoints.length && <p>Esta expedição não tem marcadores.</p>}
+      {!waypoints.length && <p>Esta rota não tem marcadores.</p>}
     </section>
   </div></aside>;
 }

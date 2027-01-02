@@ -109,7 +109,7 @@ function branch(origin: Candidate) {
     if (!data?.offsets.has(path.code)) {
       const key = cell(from);
       cells.add(key);
-      if (cells.size > 20) throw new Error('Rota de expedição muito longa. Confira os pontos ou divida a viagem.');
+      if (cells.size > 20) throw new Error('Rota muito longa. Confira os pontos ou divida a viagem.');
       data = await tile(key);
     }
     const { name, next, line, area } = data.reach(path.code);
@@ -118,7 +118,7 @@ function branch(origin: Candidate) {
     }
     if (!previous) line.splice(0, Math.floor(origin.position) + 1, origin.point);
     vertices += line.length;
-    if (vertices > 100000 + parts.length) throw new Error('Rota de expedição muito longa. Divida a viagem.');
+    if (vertices > 100000 + parts.length) throw new Error('Rota muito longa. Divida a viagem.');
     if (visited.has(next)) throw new Error('Ciclo na rede BHO6.');
     parts.push({ name, line });
     if (next) visited.set(next, parts.length);
@@ -174,7 +174,7 @@ export async function trace([start, end]: Choice) {
       rivers[rivers.length - 1].km += km;
       total += km;
     }
-    if (coords.length > 100000) throw new Error('Rota de expedição muito longa. Divida a viagem.');
+    if (coords.length > 100000) throw new Error('Rota muito longa. Divida a viagem.');
   }
   for (const part of down) append(part, false);
   const turn = total;

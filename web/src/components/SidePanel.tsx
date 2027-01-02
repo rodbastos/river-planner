@@ -310,7 +310,7 @@ export default function SidePanel() {
             </div>;
           })}
         </div>
-        {!waypoints.length && <p>Use a mira e toque no mapa para anotar corredeiras, acampamentos e pontos de apoio.</p>}
+        {!waypoints.length && <p>Use a mira e toque no mapa para anotar corredeiras, paradas e pontos de apoio.</p>}
       </section>
       </RouteManager>
     </div>
