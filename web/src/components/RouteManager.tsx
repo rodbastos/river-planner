@@ -21,7 +21,11 @@ interface SavedRoute {
   waypoints: Waypoint[];
 }
 
-export default function RouteManager({ children }: { children: ReactNode }) {
+export default function RouteManager({ children, creation }: {
+  children: ReactNode;
+  /** Conteúdo de criação sem rota (pontos do rio) — vem antes do import. */
+  creation?: ReactNode;
+}) {
   const route = useStore(s => s.route);
   const putIn = useStore(s => s.putIn);
   const takeOut = useStore(s => s.takeOut);
@@ -219,18 +223,6 @@ export default function RouteManager({ children }: { children: ReactNode }) {
             onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
           <Pencil />
         </label>
-        {!route && <>
-          <input hidden type="file" accept=".kml,.gpx" ref={file}
-            onChange={e => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ''; }} />
-          <button className={`drop ${drag ? 'drag' : ''}`} disabled={!!busy || !!routing}
-            onClick={() => file.current?.click()}
-            onDragOver={e => { e.preventDefault(); setDrag(true); }}
-            onDragLeave={() => setDrag(false)}
-            onDrop={e => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) void read(f); }}>
-            <FileUp />{busy === 'reading' ? 'Importando…' : 'Importar KML ou GPX'}
-          </button>
-          <p>Importe um arquivo ou trace a rota pelos pontos abaixo para salvar.</p>
-        </>}
         {route && <>
           <div className="route-actions grid">
             <button className="primary" disabled={!label || !!accountHint || !!busy || !!routing || !!clean || !hasProfile}
@@ -288,6 +280,19 @@ export default function RouteManager({ children }: { children: ReactNode }) {
         {error && <p role="alert">{error}</p>}
       </>}
     </section>
+    {active && !route && creation}
+    {active && !route && <section>
+      <input hidden type="file" accept=".kml,.gpx" ref={file}
+        onChange={e => { const f = e.target.files?.[0]; if (f) void read(f); e.target.value = ''; }} />
+      <button className={`drop ${drag ? 'drag' : ''}`} disabled={!!busy || !!routing}
+        onClick={() => file.current?.click()}
+        onDragOver={e => { e.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={e => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) void read(f); }}>
+        <FileUp />{busy === 'reading' ? 'Importando…' : 'Importar KML ou GPX'}
+      </button>
+      <p>Ou importe um trajeto — a linha mais longa do arquivo vira a rota.</p>
+    </section>}
     {active && children}
   </>;
 }

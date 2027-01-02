@@ -294,6 +294,12 @@ Firestore/Storage.
   `profile` nulo/vazio, o botão Salvar/Duplicar fica desabilitado sem perfil
   e as rules exigem `profileJson` string >10 no create/update. Doc legado
   sem perfil: o dono abre e usa "Calcular" no SidePanel antes de salvar.
+- **SidePanel** (edição): ordem das seções muda com o contexto — sem rota, a
+  criação vem primeiro ("Início e fim da rota", campos `Put-in (entrada)` /
+  `Take-out (saída)`, no slot `creation` do `RouteManager`) e a importação de
+  KML/GPX é a segunda opção; com rota, fica Resumo (recolhível, reabre sozinho
+  ao selecionar trecho no gráfico) → Marcadores → "Início e fim da rota"
+  (recolhida por padrão — mudar os pontos e buscar rios retraça o trajeto).
 - **Sessão**: isolada por conta — `river-planner:session:v1:{uid|anon}`
   (`setSessionUser`); `LAST_UID` guarda a última conta autorizada (apagada só no
   logout explícito via `clearSessionUser`) e resolve a cópia offline em `/e/:id`

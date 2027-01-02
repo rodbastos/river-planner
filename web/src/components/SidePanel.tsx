@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { parseCoordinates } from '../lib/geoparse';
 import { ChartNoAxesCombined, Check, ChevronDown, Crosshair, Flag, ImagePlus, LocateFixed, MapPin, Tag, Trash2, Waves, X } from 'lucide-react';
@@ -44,7 +44,13 @@ export default function SidePanel() {
   const pending = useStore(s => s.pendingRoute);
   const comparison = useStore(s => s.comparison);
   const waypoints = useStore(s => s.waypoints);
-  const [pointsOpen, setPointsOpen] = useState(true);
+  // Sem rota os pontos são o caminho principal de criação → seção aberta; com
+  // rota eles servem só para retraçar início/fim → recolhida por padrão.
+  const [pointsOpen, setPointsOpen] = useState(() => !useStore.getState().route);
+  const [summaryOpen, setSummaryOpen] = useState(true);
+  useEffect(() => { setPointsOpen(!route); }, [route]);
+  // Selecionar um trecho no gráfico sempre revela o resumo com as métricas dele.
+  useEffect(() => { if (selection) setSummaryOpen(true); }, [selection]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [pois, setPois] = useState<Record<string, Poi[] | 'loading' | 'error' | 'empty'>>({});
   const [uploads, setUploads] = useState<Record<string, 'loading' | 'ok' | 'error'>>({});
@@ -75,6 +81,91 @@ export default function SidePanel() {
     profile ? elevAtKm(profile, a) : null, profile ? elevAtKm(profile, b) : null);
   const low = profile && turn != null ? elevAtKm(profile, Math.max(a, Math.min(b, turn))) : null;
 
+  const pointsHint = route
+    ? 'Mude a entrada ou a saída e busque os rios de novo para retraçar o caminho entre eles.'
+    : 'Cole as coordenadas ou use a mira para marcar os pontos no mapa. Buscaremos rios em até 300 m.';
+  const points = <section>
+    <h2><MapPin />Início e fim da rota
+      <button className="icon ml-auto" title={pointsOpen ? 'Ocultar campos' : 'Mostrar campos'}
+        aria-expanded={pointsOpen} onClick={() => setPointsOpen(v => !v)}><ChevronDown /></button>
+    </h2>
+    {!pointsOpen && <p>{pointsHint}</p>}
+    {pointsOpen && <>
+    <div className="points">
+      {(['putIn', 'takeOut'] as const).map(target => {
+        const point = target === 'putIn' ? putIn : takeOut;
+        const label = target === 'putIn' ? 'Put-in (entrada)' : 'Take-out (saída)';
+        const short = target === 'putIn' ? 'put-in' : 'take-out';
+        return <form key={target} onSubmit={e => {
+          e.preventDefault();
+          const field = e.currentTarget.elements.namedItem('coord') as HTMLInputElement;
+          const c = parseCoordinates(field.value);
+          if (!c || Math.abs(c[1]) > 90 || Math.abs(c[0]) > 180) {
+            field.setCustomValidity('Use latitude, longitude ou graus, minutos e segundos.');
+            field.reportValidity();
+            return;
+          }
+          if (target === 'putIn') st().setPutIn(c); else st().setTakeOut(c);
+          field.blur();
+        }}>
+          <label htmlFor={target}>{label}</label>
+          <div className="field">
+            <input key={point?.join()} id={target} name="coord" placeholder="Latitude, longitude"
+              defaultValue={point ? [point[1], point[0]].map(n => n.toFixed(5)).join(', ') : undefined}
+              onInput={e => e.currentTarget.setCustomValidity('')} />
+            <button className="icon confirm" title="Aplicar coordenadas"><Check /></button>
+            <button type="button" className="icon" title={`Marcar ${short} no mapa`}
+              aria-pressed={picking === target} onClick={() => {
+                useStore.setState({ picking: picking === target ? null : target });
+                showMap();
+              }}><Crosshair /></button>
+          </div>
+        </form>;
+      })}
+    </div>
+    {!choice && <p>{pointsHint}</p>}
+    {choice && candidates && <div className="candidates">
+      <p>Confira os encaixes no mapa antes de traçar a rota.</p>
+      {([0, 1] as const).map(i => {
+        const label = i ? 'Take-out' : 'Put-in';
+        function focus(index: number) {
+          const next = [...choice!] as Choice;
+          next[i] = candidates![i][index];
+          useStore.setState({ choice: next, focusPoint: i, routingError: null, pendingRoute: null });
+        }
+        return <div key={label}>
+          <button disabled={!!routing} onClick={() => focus(candidates[i].indexOf(choice[i]))}>
+            <Crosshair />{label} · {fmt(choice[i].meters, 0)} m do eixo
+          </button>
+          <select aria-label={`Rio de ${label.toLowerCase()}`} disabled={!!routing}
+            value={candidates[i].indexOf(choice[i])} onChange={e => focus(Number(e.target.value))}>
+            {candidates[i].map((c, j) => <option key={c.code} value={j}>
+              {c.name} · {fmt(c.meters, 0)} m · {fmt(c.area, 0)} km²
+            </option>)}
+          </select>
+        </div>;
+      })}
+    </div>}
+    {routingError && <p role="alert">{routingError}</p>}
+    {pending && <div role="alert" className="mt-4 border-l-2 border-amber-400 pl-3">
+      <strong>Esta rota exige remar contra a correnteza.</strong>
+      <dl><RiverList info={pending.info} /></dl>
+      <p>Escolha outro desembarque ou confirme a subida.</p>
+    </div>}
+    <button className="primary mt-4 w-full" disabled={!putIn || !takeOut || !!routing}
+      onClick={async () => {
+        if (!choice) await st().findRivers();
+        else {
+          await st().calculateRoute(!!pending);
+          if (!st().choice && st().route?.source === 'bho6') showMap();
+        }
+      }}>
+      <Waves />{routing || (pending ? 'Permitir subida e traçar rota' : choice ? 'Confirmar e traçar rota' : 'Buscar rios na BHO6')}
+    </button>
+    {choice && <button className="btn mt-2 w-full" onClick={() => st().setPoints(putIn, takeOut)}>Cancelar</button>}
+    </>}
+  </section>;
+
   return <aside>
     <input ref={fileInput} type="file" accept="image/jpeg,.jpg,.jpeg" hidden
       onChange={async e => {
@@ -89,12 +180,15 @@ export default function SidePanel() {
         setUploads(v => ({ ...v, [id]: ok ? 'ok' : 'error' }));
       }} />
     <div className="scroll">
-      <RouteManager>
+      <RouteManager creation={points}>
 
       {metrics && <section>
         <h2><ChartNoAxesCombined />{selection ? `Trecho ${fmt(a)}–${fmt(b)} km` : 'Resumo da rota'}
-          {selection && <button className="icon ml-auto" title="Limpar seleção" onClick={() => st().setSelection(null)}><X /></button>}
+          {selection && <button className="icon" title="Limpar seleção" onClick={() => st().setSelection(null)}><X /></button>}
+          <button className="icon ml-auto" title={summaryOpen ? 'Ocultar resumo' : 'Mostrar resumo'}
+            aria-expanded={summaryOpen} onClick={() => setSummaryOpen(v => !v)}><ChevronDown /></button>
         </h2>
+        {summaryOpen && <>
         <dl>
           {Object.entries({
             'Extensão': fmt(metrics.lengthKm, 2, ' km'),
@@ -138,87 +232,8 @@ export default function SidePanel() {
             </p>;
           })()}
         </>}
-      </section>}
-
-      <section>
-        <h2><MapPin />Pontos da rota
-          <button className="icon ml-auto" title={pointsOpen ? 'Ocultar campos' : 'Mostrar campos'}
-            aria-expanded={pointsOpen} onClick={() => setPointsOpen(v => !v)}><ChevronDown /></button>
-        </h2>
-        {pointsOpen && <>
-        <div className="points">
-          {(['putIn', 'takeOut'] as const).map(target => {
-            const point = target === 'putIn' ? putIn : takeOut;
-            const label = target === 'putIn' ? 'Put-in' : 'Take-out';
-            return <form key={target} onSubmit={e => {
-              e.preventDefault();
-              const field = e.currentTarget.elements.namedItem('coord') as HTMLInputElement;
-              const c = parseCoordinates(field.value);
-              if (!c || Math.abs(c[1]) > 90 || Math.abs(c[0]) > 180) {
-                field.setCustomValidity('Use latitude, longitude ou graus, minutos e segundos.');
-                field.reportValidity();
-                return;
-              }
-              if (target === 'putIn') st().setPutIn(c); else st().setTakeOut(c);
-              field.blur();
-            }}>
-              <label htmlFor={target}>{label}</label>
-              <div className="field">
-                <input key={point?.join()} id={target} name="coord" placeholder="Latitude, longitude"
-                  defaultValue={point ? [point[1], point[0]].map(n => n.toFixed(5)).join(', ') : undefined}
-                  onInput={e => e.currentTarget.setCustomValidity('')} />
-                <button className="icon confirm" title="Aplicar coordenadas"><Check /></button>
-                <button type="button" className="icon" title={`Marcar ${label.toLowerCase()} no mapa`}
-                  aria-pressed={picking === target} onClick={() => {
-                    useStore.setState({ picking: picking === target ? null : target });
-                    showMap();
-                  }}><Crosshair /></button>
-              </div>
-            </form>;
-          })}
-        </div>
-        {!choice && <p>Cole as coordenadas ou use a mira para marcar os pontos no mapa. Buscaremos rios em até 300 m.</p>}
-        {choice && candidates && <div className="candidates">
-          <p>Confira os encaixes no mapa antes de traçar a rota.</p>
-          {([0, 1] as const).map(i => {
-            const label = i ? 'Take-out' : 'Put-in';
-            function focus(index: number) {
-              const next = [...choice!] as Choice;
-              next[i] = candidates![i][index];
-              useStore.setState({ choice: next, focusPoint: i, routingError: null, pendingRoute: null });
-            }
-            return <div key={label}>
-              <button disabled={!!routing} onClick={() => focus(candidates[i].indexOf(choice[i]))}>
-                <Crosshair />{label} · {fmt(choice[i].meters, 0)} m do eixo
-              </button>
-              <select aria-label={`Rio de ${label.toLowerCase()}`} disabled={!!routing}
-                value={candidates[i].indexOf(choice[i])} onChange={e => focus(Number(e.target.value))}>
-                {candidates[i].map((c, j) => <option key={c.code} value={j}>
-                  {c.name} · {fmt(c.meters, 0)} m · {fmt(c.area, 0)} km²
-                </option>)}
-              </select>
-            </div>;
-          })}
-        </div>}
-        {routingError && <p role="alert">{routingError}</p>}
-        {pending && <div role="alert" className="mt-4 border-l-2 border-amber-400 pl-3">
-          <strong>Esta rota exige remar contra a correnteza.</strong>
-          <dl><RiverList info={pending.info} /></dl>
-          <p>Escolha outro desembarque ou confirme a subida.</p>
-        </div>}
-        <button className="primary mt-4 w-full" disabled={!putIn || !takeOut || !!routing}
-          onClick={async () => {
-            if (!choice) await st().findRivers();
-            else {
-              await st().calculateRoute(!!pending);
-              if (!st().choice && st().route?.source === 'bho6') showMap();
-            }
-          }}>
-          <Waves />{routing || (pending ? 'Permitir subida e traçar rota' : choice ? 'Confirmar e traçar rota' : 'Buscar rios na BHO6')}
-        </button>
-        {choice && <button className="btn mt-2 w-full" onClick={() => st().setPoints(putIn, takeOut)}>Cancelar</button>}
         </>}
-      </section>
+      </section>}
 
       <section>
         <h2><Flag />Marcadores
@@ -312,6 +327,8 @@ export default function SidePanel() {
         </div>
         {!waypoints.length && <p>Use a mira e toque no mapa para anotar corredeiras, paradas e pontos de apoio.</p>}
       </section>
+
+      {route && points}
       </RouteManager>
     </div>
   </aside>;
