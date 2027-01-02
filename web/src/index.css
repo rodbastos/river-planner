@@ -186,6 +186,7 @@ dl > div:first-child dd { color: var(--river); }
 .marker-pop.maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--surface); }
 .marker-pop.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--surface); }
 .marker-pop.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--surface); }
+.map .maplibregl-popup { z-index: 5; }
 
 .map { position: relative; height: 100%; background: radial-gradient(ellipse at top, #31575a, var(--base)); }
 .map[data-picking=true] canvas { cursor: crosshair; }
